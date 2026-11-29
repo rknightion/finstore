@@ -11,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/telemetry"
 	"github.com/rknightion/finstore/internal/truelayer"
+	"github.com/rknightion/finstore/internal/workday"
 )
 
 // consentStates is every state the consent gauge reports, so a state the consent has left reads 0
@@ -52,6 +55,8 @@ type statusPublisher struct {
 	log      *slog.Logger
 	dumpFile string
 	now      func() time.Time
+	// loc is the operator's time zone, whose calendar days the reconciliation grace counts.
+	loc *time.Location
 	// sources are the configured sources (Monzo, and each TrueLayer connection when TrueLayer is
 	// configured). The run and connect-attempt gauges read only these, so a source retired from the
 	// configuration stops alerting on the rows it left behind.
@@ -109,6 +114,23 @@ func (p *statusPublisher) publishRunState(ctx context.Context) error {
 	return nil
 }
 
+// mismatchOverdue reports whether an account's mismatch should raise the alert now. A bank that
+// reconciles by running balance (Lloyds) adds a payment to the balance as it arrives but lists it
+// only on the day it posts it, which for a payment at a weekend or on a bank holiday is the next
+// working day. So a running_balance account whose rows all add up, with no gap, and whose only
+// fault is a difference from the bank's balance, is given until the end of the first working day
+// after its last passing check. Any other mismatch is overdue at once, and so is one on an account
+// that has never passed.
+func mismatchOverdue(c store.CoverageRow, rec store.Reconciliation, hasRec bool, now time.Time, loc *time.Location) bool {
+	if c.ReconciliationState != store.StateMismatch {
+		return false
+	}
+	if !hasRec || rec.Method != store.MethodRunningBalance || c.FailedOn != nil || len(c.Gaps) > 0 || rec.LastPassAt == nil {
+		return true
+	}
+	return !now.Before(workday.EndOfNextWorkingDay(*rec.LastPassAt, loc))
+}
+
 func (p *statusPublisher) run(ctx context.Context) error {
 	p.m.Up(ctx)
 	if at, ok := readDumpStatus(p.dumpFile); ok {
@@ -160,10 +182,22 @@ func (p *statusPublisher) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	recs, err := core.ListReconciliations(ctx)
+	if err != nil {
+		return err
+	}
+	recByAccount := make(map[uuid.UUID]store.Reconciliation, len(recs))
+	for _, r := range recs {
+		recByAccount[r.AccountID] = r
+	}
 	// An ended account is continued by another and is never import due.
 	expects := map[string]bool{}
+	recBySlug := map[string]store.Reconciliation{}
 	for _, a := range accounts {
 		expects[a.Slug] = a.Feed != feedAPI && a.ExpectsImports && a.EndedOn == nil
+		if r, ok := recByAccount[a.ID]; ok {
+			recBySlug[a.Slug] = r
+		}
 	}
 	for _, c := range coverage {
 		// Investment child accounts only (coverage leaves platforms out), from the same gap the page
@@ -176,6 +210,8 @@ func (p *statusPublisher) run(ctx context.Context) error {
 			continue
 		}
 		p.m.ReconciliationMismatch(ctx, c.AccountSlug, c.ReconciliationState == store.StateMismatch)
+		rec, hasRec := recBySlug[c.AccountSlug]
+		p.m.ReconciliationOverdue(ctx, c.AccountSlug, mismatchOverdue(c, rec, hasRec, p.now(), p.loc))
 		// The same date the view's "import due" rule uses, so the alert and the page agree.
 		if expects[c.AccountSlug] && c.LatestStatementDate != nil {
 			p.m.ImportLast(ctx, c.AccountSlug, *c.LatestStatementDate)

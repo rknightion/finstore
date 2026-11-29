@@ -1654,6 +1654,7 @@ metric value, a label or a log field; the log handler drops any field that is no
 | `finstore.consent.state` | `source`, `state` | 1 for the current state, 0 for the others |
 | `finstore.consent.expiry.time` | `source` | Unix time the consent is expected to end |
 | `finstore.reconciliation.mismatch` | `account` | 1 while the account's last check failed or it has a statement gap |
+| `finstore.reconciliation.overdue` | `account` | 1 while the account's mismatch should raise the alert, 0 otherwise. It is the mismatch gauge, except for an account checked by running balance (Lloyds) whose days all add up, with no gap, and whose only fault is a difference from the bank's balance: that stays 0 until the end of the first working day after the account's last passing check, in `FINSTORE_TIMEZONE`. Lloyds adds a payment to the balance when it arrives but lists it on the day it posts it, the next working day for one that arrives at a weekend or on a bank holiday. Working days skip weekends and the England and Wales bank holidays that follow a rule; a one-off holiday counts as a working day, so the alert can come a day early after one |
 | `finstore.import.last.time` | `account` | Unix time of the newest statement date imported |
 | `finstore.import.due` | `account` | For investment child accounts only: 1 while the account has an `import due` gap (no valuation in 70 days), 0 otherwise |
 | `finstore.dump.last_success.time` | none | Unix time from the dump status file |
@@ -1796,7 +1797,7 @@ so if that job is failing they all go stale.
 
 Alerts worth having: no successful sync for 3 hours (13 hours for a `truelayer:` source, which syncs
 twice a day); consent ending within 14 days; consent `lost`
-or `expired`; a reconciliation mismatch lasting 90 minutes; newest import older than 35 days;
+or `expired`; `finstore.reconciliation.overdue` at 1 for 90 minutes; newest import older than 35 days;
 `finstore.import.due` at 1 for an investment account; dump
 older than 14 hours; `finstore.up` absent for an hour; `finstore.store.writer_lock.held` above an
 hour for any holder (every scheduled sync waits behind it; a `serve` holder past its run deadline

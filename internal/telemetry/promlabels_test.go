@@ -207,6 +207,7 @@ func TestNoRecordedMetricAttributeCollidesWithPrometheusLabels(t *testing.T) {
 	m.ConsentState(ctx, "monzo", "active", []string{"active", "lost"})
 	m.ConsentExpiry(ctx, "monzo", now)
 	m.ReconciliationMismatch(ctx, "monzo-current", false)
+	m.ReconciliationOverdue(ctx, "monzo-current", false)
 	m.ImportLast(ctx, "lloyds-joint", now)
 	m.ImportDue(ctx, "pension-sipp-1234", true)
 	m.DumpSucceeded(ctx, now)
@@ -274,7 +275,7 @@ func TestNoRecordedMetricAttributeCollidesWithPrometheusLabels(t *testing.T) {
 	want := []string{
 		semconv.MetricSyncLastSuccessTime, semconv.MetricSyncRuns, semconv.MetricSyncRunDuration, semconv.MetricBankRequests,
 		semconv.MetricConsentState, semconv.MetricConsentExpiryTime, semconv.MetricReconciliationMismatch,
-		semconv.MetricImportLastTime, semconv.MetricImportDue, semconv.MetricMandatesUnresolved, semconv.MetricTrueLayerOptionalReads,
+		semconv.MetricReconciliationOverdue, semconv.MetricImportLastTime, semconv.MetricImportDue, semconv.MetricMandatesUnresolved, semconv.MetricTrueLayerOptionalReads,
 		semconv.MetricTrueLayerCardsUnlisted, semconv.MetricBankRequestDuration, semconv.MetricBankRetries,
 		semconv.MetricSchedulerJobRuns, semconv.MetricSchedulerJobDuration, semconv.MetricSchedulerJobLastOK,
 		semconv.MetricWriterLockHeld, semconv.MetricTelemetryExportFailures, semconv.MetricTelemetrySpanAttributesDropped,
