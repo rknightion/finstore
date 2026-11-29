@@ -172,6 +172,10 @@ type BalanceSnapshot struct {
 	Currency          string
 }
 
+// MethodRunningBalance is the reconciliation method of an account whose rows each carry the
+// balance after them (Lloyds through TrueLayer).
+const MethodRunningBalance = "running_balance"
+
 // Reconciliation is a core.reconciliation row: an account's current reconciliation state.
 type Reconciliation struct {
 	AccountID         uuid.UUID

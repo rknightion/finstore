@@ -27,7 +27,10 @@ const (
 	MetricConsentState           = "finstore.consent.state"
 	MetricConsentExpiryTime      = "finstore.consent.expiry.time"
 	MetricReconciliationMismatch = "finstore.reconciliation.mismatch"
-	MetricImportLastTime         = "finstore.import.last.time"
+	// MetricReconciliationOverdue is 1 while a mismatch has outlasted the time its bank takes to
+	// list a payment it has already added to the balance, else 0. The mismatch alert reads it.
+	MetricReconciliationOverdue = "finstore.reconciliation.overdue"
+	MetricImportLastTime        = "finstore.import.last.time"
 	// MetricImportDue is 1 while an investment child account has an "import due" gap, else 0.
 	MetricImportDue           = "finstore.import.due"
 	MetricDumpLastSuccessTime = "finstore.dump.last_success.time"

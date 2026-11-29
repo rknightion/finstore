@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -120,8 +121,38 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	now := time.Date(2030, 4, 1, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2030, 4, 1, 12, 0, 0, 0, time.UTC) // a Monday, and no bank holiday
 	approved := now.Add(-24 * time.Hour)
+
+	// Three running_balance accounts whose rows all add up but whose balance differs from the
+	// bank's. A difference that appeared since Saturday is the bank listing a weekend payment on the
+	// next working day, so it is not overdue until Monday ends; one older than that is, and so is a
+	// day that does not add up, however recent.
+	core, err := store.NewCore(st.DB(), store.SchemaCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		slug     string
+		lastPass time.Time
+		failedOn *time.Time
+	}{
+		{"lloyds-weekend", time.Date(2030, 3, 30, 6, 20, 0, 0, time.UTC), nil},
+		{"lloyds-stale", time.Date(2030, 3, 28, 6, 20, 0, 0, time.UTC), nil},
+		{"lloyds-broken", now.Add(-time.Hour), new(time.Date(2030, 3, 31, 0, 0, 0, 0, time.UTC))},
+	} {
+		a := store.Account{ID: uuid.New(), Source: "truelayer:ob-made-up", SourceKey: "made-up-" + c.slug, Slug: c.slug,
+			Type: "joint", Feed: "api", Currency: "GBP", Name: "made-up"}
+		if err := core.UpsertAccount(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		diff := int64(100 * (i + 1))
+		if err := core.PutReconciliation(ctx, store.Reconciliation{AccountID: a.ID, Method: store.MethodRunningBalance,
+			LastCheckAt: new(now.Add(-time.Hour)), LastCheckOK: new(false), LastDiffMinor: &diff,
+			LastPassAt: &c.lastPass, FailedOn: c.failedOn}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	consentID, err := store.CreateConsent(ctx, st.DB(), "monzo", approved)
 	if err != nil {
 		t.Fatal(err)
@@ -150,12 +181,16 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader := sdkmetric.NewManualReader()
 	metrics, err := telemetry.NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &statusPublisher{st: st, m: metrics, log: slog.New(slog.DiscardHandler), dumpFile: dumpFile, now: func() time.Time { return now }}
+	p := &statusPublisher{st: st, m: metrics, log: slog.New(slog.DiscardHandler), dumpFile: dumpFile, now: func() time.Time { return now }, loc: london}
 	if err := p.run(ctx); err != nil {
 		t.Fatalf("status job: %v", err)
 	}
@@ -165,13 +200,16 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 		t.Fatal(err)
 	}
 	points := map[string][]metricdata.DataPoint[int64]{}
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if g, ok := m.Data.(metricdata.Gauge[int64]); ok {
-				points[m.Name] = g.DataPoints
+	collect := func(rm metricdata.ResourceMetrics) {
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if g, ok := m.Data.(metricdata.Gauge[int64]); ok {
+					points[m.Name] = g.DataPoints
+				}
 			}
 		}
 	}
+	collect(rm)
 	value := func(name string, attrs map[string]string) (int64, bool) {
 		for _, dp := range points[name] {
 			match := dp.Attributes.Len() == len(attrs)
@@ -200,6 +238,22 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 	want(semconv.MetricConsentExpiryTime, map[string]string{"source": "monzo"}, expiry.Unix())
 	want(semconv.MetricSyncLastSuccessTime, map[string]string{"source": "monzo"}, synced.Unix())
 	want(semconv.MetricReconciliationMismatch, map[string]string{"account": "bank-joint"}, 0)
+	want(semconv.MetricReconciliationOverdue, map[string]string{"account": "bank-joint"}, 0)
+	for slug, overdue := range map[string]int64{"lloyds-weekend": 0, "lloyds-stale": 1, "lloyds-broken": 1} {
+		want(semconv.MetricReconciliationMismatch, map[string]string{"account": slug}, 1)
+		want(semconv.MetricReconciliationOverdue, map[string]string{"account": slug}, overdue)
+	}
+	// The Monday ends at midnight London time: from then the weekend difference is overdue.
+	p.now = func() time.Time { return time.Date(2030, 4, 1, 23, 0, 0, 0, time.UTC) } // midnight BST
+	if err := p.run(ctx); err != nil {
+		t.Fatalf("status job: %v", err)
+	}
+	rm = metricdata.ResourceMetrics{}
+	if err := reader.Collect(ctx, &rm); err != nil {
+		t.Fatal(err)
+	}
+	collect(rm)
+	want(semconv.MetricReconciliationOverdue, map[string]string{"account": "lloyds-weekend"}, 1)
 	// The newest statement date, not the newest transaction date (9 March).
 	want(semconv.MetricImportLastTime, map[string]string{"account": "bank-joint"}, time.Date(2030, 3, 31, 0, 0, 0, 0, time.UTC).Unix())
 	if _, ok := value(semconv.MetricImportLastTime, map[string]string{"account": "bank-loan"}); ok {

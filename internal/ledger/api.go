@@ -22,7 +22,7 @@ import (
 // Reconciliation methods.
 const (
 	methodMonzoAbsolute  = "monzo_absolute"
-	methodRunningBalance = "running_balance"
+	methodRunningBalance = store.MethodRunningBalance
 	// methodBalanceMovement checks a credit card: see balanceMovementCheck.
 	methodBalanceMovement = "balance_movement"
 	methodFileContinuity  = "file_continuity"

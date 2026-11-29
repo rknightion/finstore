@@ -27,6 +27,7 @@ type Metrics struct {
 	consentState     metric.Int64Gauge
 	consentExpiry    metric.Int64Gauge
 	mismatch         metric.Int64Gauge
+	overdue          metric.Int64Gauge
 	importLast       metric.Int64Gauge
 	importDue        metric.Int64Gauge
 	dumpLastSuccess  metric.Int64Gauge
@@ -79,6 +80,7 @@ func NewMetrics(meter metric.Meter) (*Metrics, error) {
 	gauge(&m.consentState, semconv.MetricConsentState, "1", "1 for the current consent state, 0 for the others")
 	gauge(&m.consentExpiry, semconv.MetricConsentExpiryTime, "s", "Unix time the consent is expected to end")
 	gauge(&m.mismatch, semconv.MetricReconciliationMismatch, "1", "1 while the last reconciliation failed or the account has a file gap")
+	gauge(&m.overdue, semconv.MetricReconciliationOverdue, "1", "1 while a reconciliation mismatch has outlasted its bank's listing delay")
 	gauge(&m.importLast, semconv.MetricImportLastTime, "s", "Unix time of the newest statement date imported")
 	gauge(&m.importDue, semconv.MetricImportDue, "1", "1 while an investment child account has an import due gap, 0 otherwise")
 	gauge(&m.dumpLastSuccess, semconv.MetricDumpLastSuccessTime, "s", "Unix time of the last successful dump")
@@ -370,6 +372,16 @@ func (m *Metrics) ReconciliationMismatch(ctx context.Context, account string, mi
 		v = 1
 	}
 	m.mismatch.Record(ctx, v, metric.WithAttributes(attribute.String(semconv.AttrAccount, account)))
+}
+
+// ReconciliationOverdue records whether the account's mismatch has outlasted the time its bank
+// takes to list a payment already in the balance.
+func (m *Metrics) ReconciliationOverdue(ctx context.Context, account string, overdue bool) {
+	var v int64
+	if overdue {
+		v = 1
+	}
+	m.overdue.Record(ctx, v, metric.WithAttributes(attribute.String(semconv.AttrAccount, account)))
 }
 
 // ImportLast records the newest statement date imported for an account.
