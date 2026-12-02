@@ -53,7 +53,9 @@ Agents read the data through an MCP endpoint at `/mcp` on the tailnet; see docs/
 
 ## Development
 
-`just check` is the gate. The tests need the PostgreSQL 18 server binaries on `PATH`.
+`just check` is the gate. Install uv and run `uv sync --locked` for the Python 3.15
+workstation helper tools. The Go tests still need the PostgreSQL 18 server binaries on `PATH`.
+The server and container do not use Python.
 
 ## Licence
 

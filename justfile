@@ -33,23 +33,32 @@ _install-golangci-lint:
     mkdir -p {{ golangci_lint_dir }}
     test -x {{ golangci_lint_dir }}/golangci-lint || GOBIN={{ golangci_lint_dir }} go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{ golangci_lint_version }}
 
-# Format Go sources in place
+# Format Go and Python sources in place
 [group('dev')]
 fmt:
     gofmt -w $(find . -name '*.go' -not -path './vendor/*' -not -path './.tools/*')
+    uv run --locked ruff format tools
 
-# Fail if Go sources or the justfile need formatting
+# Fail if Go or Python sources or the justfile need formatting
 [group('check')]
 [no-exit-message]
 fmt-check:
     files="$(gofmt -l $(find . -name '*.go' -not -path './vendor/*' -not -path './.tools/*'))"; test -z "$files" || { echo "Go files require formatting:"; echo "$files"; exit 1; }
     just --fmt --check </dev/null
+    uv run --locked ruff format --check tools
 
-# Run golangci-lint
+# Run golangci-lint and Ruff
 [group('check')]
 [no-exit-message]
 lint: _install-golangci-lint
     {{ golangci_lint_dir }}/golangci-lint run --allow-parallel-runners ./...
+    uv run --locked ruff check tools
+
+# Type-check the workstation Python helper
+[group('check')]
+[no-exit-message]
+typecheck:
+    uv run --locked ty check tools
 
 # Run go vet
 [group('check')]
@@ -149,9 +158,9 @@ schema-docs-check:
     {{ just_executable() }} schema-docs "$fresh/schema" </dev/null
     diff -r docs/schema "$fresh/schema" || { echo "docs/schema is out of date: run 'just schema-docs' and commit the result" >&2; exit 1; }
 
-# The pre-commit gate: everything that runs with the Go toolchain and PostgreSQL binaries
+# The pre-commit gate: Go, PostgreSQL and Python tooling
 [group('check')]
-check: fmt-check lint vet test tidy-check schema-docs-check build vuln
+check: fmt-check lint typecheck vet test tidy-check schema-docs-check build vuln
 
 # Workstation feedback for Go edits since HEAD. Checks the working tree and its Go dependents.
 # Unclear scope, shared files, and an empty change set use the full gate. Commit gates use `just check`.
