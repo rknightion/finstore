@@ -16,10 +16,11 @@ Tracker model: `~/repos/agent-docs/docs/github-tracker.md` (maintainers only).
 
 ## Queue
 
-- The queue is `just tracker queue` (Status Ready on the rknightion Project).
-- A charter selects by labels and Project fields. Never queue a `needs-triage` issue or the
+- The queue is open issues labelled `ready` (`gh issue list --state open --label ready`).
+- A charter selects among ready issues by kind, area, repo-local labels and priority (`p1` to `p3`).
+  Never queue a `needs-triage` issue or the
   Dependency Dashboard.
-- Only the root writes issues and the Project, through `just tracker`; a lane returns the status and
+- Only the root writes issues and labels, using `gh`; a lane returns the status and
   AC ticks it wants.
 - A queue row names the issue as `#N`.
 
