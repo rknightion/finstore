@@ -21,6 +21,8 @@ docs/superpowers/
 !.claude/skills/
 
 .tools/
+.venv/
+.ruff_cache/
 bin/
 dist/
 .pi/

@@ -2,17 +2,24 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 
 def changed_directories():
     subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"])
-    status = subprocess.check_output([
-        "git", "status", "--porcelain=v1", "-z", "--untracked-files=all",
-        "--no-renames", "--ignore-submodules=none",
-    ])
+    status = subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--no-renames",
+            "--ignore-submodules=none",
+        ]
+    )
     records = status.split(b"\0")
     if records.pop():
         return None
@@ -34,9 +41,15 @@ def affected_packages(directories):
     if workspace not in (b"", b"off"):
         return None
 
-    listing = subprocess.check_output([
-        "go", "list", "-json=Dir,ImportPath,Imports,TestImports,XTestImports", "./...",
-    ], text=True)
+    listing = subprocess.check_output(
+        [
+            "go",
+            "list",
+            "-json=Dir,ImportPath,Imports,TestImports,XTestImports",
+            "./...",
+        ],
+        text=True,
+    )
     package_by_directory = {}
     imports_by_package = {}
     decoder = json.JSONDecoder()
@@ -46,7 +59,9 @@ def affected_packages(directories):
         name = package["ImportPath"]
         package_by_directory[Path(package["Dir"]).resolve()] = name
         imports_by_package[name] = set(package.get("Imports", []))
-        imports_by_package[name].update(package.get("TestImports", []), package.get("XTestImports", []))
+        imports_by_package[name].update(
+            package.get("TestImports", []), package.get("XTestImports", [])
+        )
         listing = listing[end:].lstrip()
 
     if not directories <= package_by_directory.keys():
@@ -63,7 +78,13 @@ def main():
     try:
         directories = changed_directories()
         packages = affected_packages(directories) if directories else None
-    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        subprocess.CalledProcessError,
+    ):
         packages = None
 
     if not packages:
