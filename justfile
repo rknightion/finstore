@@ -166,7 +166,7 @@ check: fmt-check lint typecheck vet test tidy-check schema-docs-check build vuln
 # Unclear scope, shared files, and an empty change set use the full gate. Commit gates use `just check`.
 [group('check')]
 check-fast:
-    if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] || ! command -v python3 >/dev/null; then just check </dev/null; else python3 tools/check_fast.py </dev/null; fi
+    if [ -n "${CI:-}${GITHUB_ACTIONS:-}" ] || ! command -v uv >/dev/null; then just check </dev/null; else uv run --locked python tools/check_fast.py </dev/null; fi
 
 # Build the container image
 [group('build')]
