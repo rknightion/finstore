@@ -3,6 +3,8 @@
 bin
 codex
 .tools
+.venv
+.ruff_cache
 .env
 *.out
 deploy/*.env
