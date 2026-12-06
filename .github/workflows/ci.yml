@@ -41,7 +41,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-18
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
-      - uses: rknightion/.github/.github/actions/setup-uv@bb517b707face85c62feee79104c88b64bf2bdc5 # v1.44.0
+      - uses: rknightion/.github/.github/actions/setup-uv@90bf1d6c99c35349ab32b14d115dddee2f04b021 # v1.45.0
       - run: uv sync --locked
       - run: just check </dev/null
 
