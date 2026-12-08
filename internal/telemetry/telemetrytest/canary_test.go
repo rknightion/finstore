@@ -360,9 +360,12 @@ func TestCheckLogOutputCatchesEverySeededSurface(t *testing.T) {
 }
 
 func TestCheckMetricsCatchesSeededLeaksAndEmptyMetrics(t *testing.T) {
-	const accountNo = "84920173"
-	const payee = "SYNTHETIC-PAYEE-CORP-4k2m"
-	canaries := []string{accountNo, payee}
+	const (
+		accountNo = "84920173"
+		balance   = "98765.43"
+		payee     = "SYNTHETIC-PAYEE-CORP-4k2m"
+	)
+	canaries := []string{accountNo, balance, payee}
 
 	if got := CheckMetrics(&metricdata.ResourceMetrics{}, canaries); !hasSurface(got, "metric.empty") {
 		t.Fatalf("empty metrics = %v, want metric.empty", got)
@@ -393,6 +396,43 @@ func TestCheckMetricsCatchesSeededLeaksAndEmptyMetrics(t *testing.T) {
 	if !hasFindingContaining(got, "metric.attr", accountNo) || !hasFindingContaining(got, "metric.attr", payee) {
 		t.Fatalf("leaky metrics findings = %v, want both accountNo and payee", got)
 	}
+
+	t.Run("numeric financial balance and account number in metric measurements", func(t *testing.T) {
+		r2 := sdkmetric.NewManualReader()
+		mp2 := sdkmetric.NewMeterProvider(sdkmetric.WithReader(r2))
+		t.Cleanup(func() { _ = mp2.Shutdown(context.Background()) })
+		meter := mp2.Meter("test")
+
+		g, err := meter.Float64Gauge("finstore.test.balance")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.Record(context.Background(), 98765.43)
+
+		sum, err := meter.Int64Counter("finstore.test.account_total")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum.Add(context.Background(), 84920173)
+
+		hist, err := meter.Float64Histogram("finstore.test.amount")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hist.Record(context.Background(), 98765.43)
+
+		var rm metricdata.ResourceMetrics
+		if err := r2.Collect(context.Background(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		findings := CheckMetrics(&rm, canaries)
+		if !hasFindingContaining(findings, "metric.value", balance) {
+			t.Errorf("balance measurement not caught in %v", findings)
+		}
+		if !hasFindingContaining(findings, "metric.value", accountNo) {
+			t.Errorf("account number sum measurement not caught in %v", findings)
+		}
+	})
 }
 
 func TestCheckSinkCatchesEverySeededOTLPSurface(t *testing.T) {
@@ -456,20 +496,43 @@ func TestCheckSinkCatchesEverySeededOTLPSurface(t *testing.T) {
 				}},
 			}},
 		})
+		bal := 98765.43
 		postOTLP(t, sink, "/v1/metrics", &colmetrics.ExportMetricsServiceRequest{
 			ResourceMetrics: []*metricspb.ResourceMetrics{{
 				ScopeMetrics: []*metricspb.ScopeMetrics{{
-					Metrics: []*metricspb.Metric{{
-						Name: "finstore.test",
-						Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{
-							DataPoints: []*metricspb.NumberDataPoint{{
-								Attributes: []*commonpb.KeyValue{{
-									Key:   "account",
-									Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: 84920173}},
+					Metrics: []*metricspb.Metric{
+						{
+							Name: "finstore.test",
+							Data: &metricspb.Metric_Sum{Sum: &metricspb.Sum{
+								DataPoints: []*metricspb.NumberDataPoint{{
+									Value: &metricspb.NumberDataPoint_AsInt{AsInt: 84920173},
+									Attributes: []*commonpb.KeyValue{{
+										Key:   "account",
+										Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: 84920173}},
+									}},
 								}},
 							}},
-						}},
-					}},
+						},
+						{
+							Name: "finstore.test.balance",
+							Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{
+								DataPoints: []*metricspb.NumberDataPoint{{
+									Value: &metricspb.NumberDataPoint_AsDouble{AsDouble: bal},
+								}},
+							}},
+						},
+						{
+							Name: "finstore.test.hist",
+							Data: &metricspb.Metric_Histogram{Histogram: &metricspb.Histogram{
+								DataPoints: []*metricspb.HistogramDataPoint{{
+									Count: 1,
+									Sum:   &bal,
+									Min:   &bal,
+									Max:   &bal,
+								}},
+							}},
+						},
+					},
 				}},
 			}},
 		})
@@ -482,6 +545,8 @@ func TestCheckSinkCatchesEverySeededOTLPSurface(t *testing.T) {
 			{"log.body", description},
 			{"log.attr", oauthCode},
 			{"metric.attr", accountNo},
+			{"metric.value", accountNo},
+			{"metric.value", balance},
 		} {
 			if !hasFindingContaining(got, want.surface, want.canary) {
 				t.Errorf("missing finding (%s, %s) in %v", want.surface, want.canary, got)

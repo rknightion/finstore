@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	colmetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/rknightion/finstore/internal/semconv"
@@ -160,12 +162,12 @@ func attrValues(v attribute.Value) []string {
 		}
 		return out
 	case attribute.FLOAT64:
-		return []string{strconv.FormatFloat(v.AsFloat64(), 'g', -1, 64)}
+		return []string{formatFloat(v.AsFloat64())}
 	case attribute.FLOAT64SLICE:
 		in := v.AsFloat64Slice()
 		out := make([]string, len(in))
 		for i, n := range in {
-			out[i] = strconv.FormatFloat(n, 'g', -1, 64)
+			out[i] = formatFloat(n)
 		}
 		return out
 	case attribute.BOOL:
@@ -440,9 +442,48 @@ func scanAttrSet(findings *[]CanaryFinding, surface, metricName string, set attr
 	}
 }
 
-// CheckMetrics inspects collected OpenTelemetry metrics (resource, metric names
-// and every data point's attribute set) for canary leaks. Empty metrics are
-// reported as a finding.
+func formatFloat(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) >= 1e18 {
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func scanMetricInt(findings *[]CanaryFinding, metricName, field string, v int64, canaries []string) {
+	scanText(findings, "metric.value", fmt.Sprintf("metric %q %s", metricName, field), strconv.FormatInt(v, 10), canaries)
+}
+
+func scanMetricFloat(findings *[]CanaryFinding, metricName, field string, v float64, canaries []string) {
+	scanText(findings, "metric.value", fmt.Sprintf("metric %q %s", metricName, field), formatFloat(v), canaries)
+}
+
+func scanExemplarAttrs(findings *[]CanaryFinding, metricName string, kvs []attribute.KeyValue, canaries []string) {
+	for _, kv := range kvs {
+		key := string(kv.Key)
+		scanText(findings, "metric.attr", fmt.Sprintf("metric %q exemplar attribute key", metricName), key, canaries)
+		for _, v := range attrValues(kv.Value) {
+			scanText(findings, "metric.attr", fmt.Sprintf("metric %q exemplar attribute %q", metricName, key), v, canaries)
+		}
+	}
+}
+
+func scanExemplarsInt(findings *[]CanaryFinding, metricName string, exemplars []metricdata.Exemplar[int64], canaries []string) {
+	for _, ex := range exemplars {
+		scanMetricInt(findings, metricName, "exemplar", ex.Value, canaries)
+		scanExemplarAttrs(findings, metricName, ex.FilteredAttributes, canaries)
+	}
+}
+
+func scanExemplarsFloat(findings *[]CanaryFinding, metricName string, exemplars []metricdata.Exemplar[float64], canaries []string) {
+	for _, ex := range exemplars {
+		scanMetricFloat(findings, metricName, "exemplar", ex.Value, canaries)
+		scanExemplarAttrs(findings, metricName, ex.FilteredAttributes, canaries)
+	}
+}
+
+// CheckMetrics inspects collected OpenTelemetry metrics (resource, metric names,
+// every data point's attribute set, numeric measurements and exemplars) for
+// canary leaks. Empty metrics are reported as a finding.
 func CheckMetrics(rm *metricdata.ResourceMetrics, canaries []string) []CanaryFinding {
 	findings := validateCanaries(canaries)
 	if len(findings) > 0 {
@@ -470,46 +511,90 @@ func CheckMetrics(rm *metricdata.ResourceMetrics, canaries []string) []CanaryFin
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricInt(&findings, mt.Name, "value", dp.Value, canaries)
+					scanExemplarsInt(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Gauge[float64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricFloat(&findings, mt.Name, "value", dp.Value, canaries)
+					scanExemplarsFloat(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Sum[int64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricInt(&findings, mt.Name, "value", dp.Value, canaries)
+					scanExemplarsInt(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Sum[float64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricFloat(&findings, mt.Name, "value", dp.Value, canaries)
+					scanExemplarsFloat(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Histogram[int64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricInt(&findings, mt.Name, "sum", dp.Sum, canaries)
+					if v, ok := dp.Min.Value(); ok {
+						scanMetricInt(&findings, mt.Name, "min", v, canaries)
+					}
+					if v, ok := dp.Max.Value(); ok {
+						scanMetricInt(&findings, mt.Name, "max", v, canaries)
+					}
+					scanExemplarsInt(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Histogram[float64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricFloat(&findings, mt.Name, "sum", dp.Sum, canaries)
+					if v, ok := dp.Min.Value(); ok {
+						scanMetricFloat(&findings, mt.Name, "min", v, canaries)
+					}
+					if v, ok := dp.Max.Value(); ok {
+						scanMetricFloat(&findings, mt.Name, "max", v, canaries)
+					}
+					scanExemplarsFloat(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.ExponentialHistogram[int64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricInt(&findings, mt.Name, "sum", dp.Sum, canaries)
+					if v, ok := dp.Min.Value(); ok {
+						scanMetricInt(&findings, mt.Name, "min", v, canaries)
+					}
+					if v, ok := dp.Max.Value(); ok {
+						scanMetricInt(&findings, mt.Name, "max", v, canaries)
+					}
+					scanExemplarsInt(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.ExponentialHistogram[float64]:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricFloat(&findings, mt.Name, "sum", dp.Sum, canaries)
+					if v, ok := dp.Min.Value(); ok {
+						scanMetricFloat(&findings, mt.Name, "min", v, canaries)
+					}
+					if v, ok := dp.Max.Value(); ok {
+						scanMetricFloat(&findings, mt.Name, "max", v, canaries)
+					}
+					scanExemplarsFloat(&findings, mt.Name, dp.Exemplars, canaries)
 				}
 			case metricdata.Summary:
 				for _, dp := range d.DataPoints {
 					points++
 					scanAttrSet(&findings, "metric.attr", mt.Name, dp.Attributes, canaries)
+					scanMetricFloat(&findings, mt.Name, "sum", dp.Sum, canaries)
+					for _, qv := range dp.QuantileValues {
+						scanMetricFloat(&findings, mt.Name, "quantile", qv.Value, canaries)
+					}
 				}
 			default:
 				if d != nil {
@@ -535,7 +620,7 @@ func pbValues(v *commonpb.AnyValue) []string {
 	case *commonpb.AnyValue_IntValue:
 		return []string{strconv.FormatInt(x.IntValue, 10)}
 	case *commonpb.AnyValue_DoubleValue:
-		return []string{strconv.FormatFloat(x.DoubleValue, 'g', -1, 64)}
+		return []string{formatFloat(x.DoubleValue)}
 	case *commonpb.AnyValue_BoolValue:
 		return []string{strconv.FormatBool(x.BoolValue)}
 	case *commonpb.AnyValue_BytesValue:
@@ -564,6 +649,29 @@ func scanPBAttrs(findings *[]CanaryFinding, surface, location string, kvs []*com
 		scanText(findings, surface, fmt.Sprintf("%s key", location), key, canaries)
 		for _, v := range pbValues(kv.GetValue()) {
 			scanText(findings, surface, fmt.Sprintf("%s attribute %q", location, key), v, canaries)
+		}
+	}
+}
+
+func scanPBNumberPoint(findings *[]CanaryFinding, metricName string, p *metricspb.NumberDataPoint, canaries []string) {
+	scanPBAttrs(findings, "metric.attr", fmt.Sprintf("metric %q", metricName), p.GetAttributes(), canaries)
+	switch v := p.GetValue().(type) {
+	case *metricspb.NumberDataPoint_AsInt:
+		scanMetricInt(findings, metricName, "value", v.AsInt, canaries)
+	case *metricspb.NumberDataPoint_AsDouble:
+		scanMetricFloat(findings, metricName, "value", v.AsDouble, canaries)
+	}
+	scanPBExemplars(findings, metricName, p.GetExemplars(), canaries)
+}
+
+func scanPBExemplars(findings *[]CanaryFinding, metricName string, exemplars []*metricspb.Exemplar, canaries []string) {
+	for _, ex := range exemplars {
+		scanPBAttrs(findings, "metric.attr", fmt.Sprintf("metric %q exemplar", metricName), ex.GetFilteredAttributes(), canaries)
+		switch v := ex.GetValue().(type) {
+		case *metricspb.Exemplar_AsInt:
+			scanMetricInt(findings, metricName, "exemplar", v.AsInt, canaries)
+		case *metricspb.Exemplar_AsDouble:
+			scanMetricFloat(findings, metricName, "exemplar", v.AsDouble, canaries)
 		}
 	}
 }
@@ -677,31 +785,55 @@ func CheckSink(sink *Sink, canaries []string, opts ...SinkCheckOption) []CanaryF
 						if g := m.GetGauge(); g != nil {
 							for _, p := range g.DataPoints {
 								metricPointCount++
-								scanPBAttrs(&findings, "metric.attr", fmt.Sprintf("metric %q", m.GetName()), p.GetAttributes(), canaries)
+								scanPBNumberPoint(&findings, m.GetName(), p, canaries)
 							}
 						}
 						if su := m.GetSum(); su != nil {
 							for _, p := range su.DataPoints {
 								metricPointCount++
-								scanPBAttrs(&findings, "metric.attr", fmt.Sprintf("metric %q", m.GetName()), p.GetAttributes(), canaries)
+								scanPBNumberPoint(&findings, m.GetName(), p, canaries)
 							}
 						}
 						if h := m.GetHistogram(); h != nil {
 							for _, p := range h.DataPoints {
 								metricPointCount++
 								scanPBAttrs(&findings, "metric.attr", fmt.Sprintf("metric %q", m.GetName()), p.GetAttributes(), canaries)
+								if p.Sum != nil {
+									scanMetricFloat(&findings, m.GetName(), "sum", *p.Sum, canaries)
+								}
+								if p.Min != nil {
+									scanMetricFloat(&findings, m.GetName(), "min", *p.Min, canaries)
+								}
+								if p.Max != nil {
+									scanMetricFloat(&findings, m.GetName(), "max", *p.Max, canaries)
+								}
+								scanPBExemplars(&findings, m.GetName(), p.GetExemplars(), canaries)
 							}
 						}
 						if eh := m.GetExponentialHistogram(); eh != nil {
 							for _, p := range eh.DataPoints {
 								metricPointCount++
 								scanPBAttrs(&findings, "metric.attr", fmt.Sprintf("metric %q", m.GetName()), p.GetAttributes(), canaries)
+								if p.Sum != nil {
+									scanMetricFloat(&findings, m.GetName(), "sum", *p.Sum, canaries)
+								}
+								if p.Min != nil {
+									scanMetricFloat(&findings, m.GetName(), "min", *p.Min, canaries)
+								}
+								if p.Max != nil {
+									scanMetricFloat(&findings, m.GetName(), "max", *p.Max, canaries)
+								}
+								scanPBExemplars(&findings, m.GetName(), p.GetExemplars(), canaries)
 							}
 						}
 						if sy := m.GetSummary(); sy != nil {
 							for _, p := range sy.DataPoints {
 								metricPointCount++
 								scanPBAttrs(&findings, "metric.attr", fmt.Sprintf("metric %q", m.GetName()), p.GetAttributes(), canaries)
+								scanMetricFloat(&findings, m.GetName(), "sum", p.GetSum(), canaries)
+								for _, qv := range p.GetQuantileValues() {
+									scanMetricFloat(&findings, m.GetName(), "quantile", qv.GetValue(), canaries)
+								}
 							}
 						}
 					}

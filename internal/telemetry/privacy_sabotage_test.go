@@ -501,6 +501,24 @@ func TestPrivacyCanarySelfSabotageFinancialPIISpansAndMetricsOTLP(t *testing.T) 
 		assertCaught(t, findings, "metric.attr", sabotagePayee)
 		assertCaught(t, findings, "metric.attr", sabotageAccessToken)
 	})
+
+	t.Run("otlp-metric/financial balance and account number recorded as metric measurements", func(t *testing.T) {
+		sink := exportFiltered(t, func(ctx context.Context, p *Providers) {
+			g, err := p.Meter.Float64Gauge("finstore.sabotage.balance")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Record(ctx, 98765.43)
+			c, err := p.Meter.Int64Counter("finstore.sabotage.account_value")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Add(ctx, 84920173)
+		})
+		findings := telemetrytest.CheckSink(sink, canaries, telemetrytest.RequireMetrics())
+		assertCaught(t, findings, "metric.value", sabotageBalance)
+		assertCaught(t, findings, "metric.value", sabotageAccountNumber)
+	})
 }
 
 type sabotageLogValuer struct{ secret string }
