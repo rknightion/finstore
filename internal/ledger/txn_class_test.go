@@ -42,6 +42,7 @@ func TestValidateTxnClass(t *testing.T) {
 // A txn_class entry is normalised into core.txn_class with the entry's seq and time; a later entry
 // for the transaction replaces it, and a clear removes it. Another transaction's row is untouched.
 func TestTxnClassEntriesSetReplaceAndClear(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	a, b := uuid.New(), uuid.New()
@@ -92,6 +93,7 @@ func TestTxnClassEntriesSetReplaceAndClear(t *testing.T) {
 
 // A rebuild from raw gives the same core.txn_class as the live run: the entry survives renormalise.
 func TestTxnClassSurvivesReplay(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)

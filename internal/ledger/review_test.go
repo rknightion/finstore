@@ -26,6 +26,7 @@ func statusTxn(id, account string, amount int64, created time.Time, status strin
 }
 
 func TestOlderResponseLoadedLaterDoesNotBecomeTheCurrentState(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
@@ -55,6 +56,7 @@ func TestOlderResponseLoadedLaterDoesNotBecomeTheCurrentState(t *testing.T) {
 }
 
 func TestOldCompletedFetchLoadedLateDisappearsNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	jan := &period{date("2030-01-01"), date("2030-02-01")}
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
@@ -81,6 +83,7 @@ func TestOldCompletedFetchLoadedLateDisappearsNothing(t *testing.T) {
 }
 
 func TestNULAndBadUTF8AreSanitisedAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Name: "made\x00up"})
@@ -123,6 +126,7 @@ func TestNULAndBadUTF8AreSanitisedAndTheRunGoesOn(t *testing.T) {
 // replaced as the record is sanitised, so the insert cannot fail and stop the projection at that
 // row; a valid pair is kept as it is.
 func TestLoneSurrogateEscapeInContentIsSanitisedAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
@@ -160,6 +164,7 @@ func TestLoneSurrogateEscapeInContentIsSanitisedAndTheRunGoesOn(t *testing.T) {
 }
 
 func TestAcceptDifferenceOnAFileAccountIsRefusedAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("bank-current")
 	e.importFile("bank-current", "manual-csv", sepCSV)
@@ -186,6 +191,7 @@ func TestAcceptDifferenceOnAFileAccountIsRefusedAndChangesNothing(t *testing.T) 
 }
 
 func TestRecomputedContinuityKeepsTheAcceptedDifferenceFields(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.addFileAccount("bank-current")
@@ -205,6 +211,7 @@ func TestRecomputedContinuityKeepsTheAcceptedDifferenceFields(t *testing.T) {
 }
 
 func TestVerifyCatchesLiveCoreUpBeforeComparing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	scenario(e)
 	// Rows stored without a catch-up, as the approval poll does.
@@ -219,6 +226,7 @@ func TestVerifyCatchesLiveCoreUpBeforeComparing(t *testing.T) {
 }
 
 func TestRejectionsNameEachRejectedFileInOrder(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	e.addFileAccount("bank-current")
@@ -230,12 +238,16 @@ func TestRejectionsNameEachRejectedFileInOrder(t *testing.T) {
 	e.importFile("bank-current", "manual-csv", []byte("date,type,amount,balance_after,description\n2030-01-03,DEB,-5.00,95.00,X\n2030-01-04,DEB,-5.00,91.00,X\n"))
 	st := e.catchUp()
 	want := []string{"api_account", "unknown_account", "unknown_format", "check_failed"}
-	if st.FilesRejected != 4 || !reflect.DeepEqual(st.Rejections, want) {
+	if st.FilesRejected != 4 || st.TransactionsCreated != 0 || !reflect.DeepEqual(st.Rejections, want) {
 		t.Fatalf("rejections %v (%d), want %v", st.Rejections, st.FilesRejected, want)
+	}
+	if n := e.countTxns(wantAccountID(fakeSource, "acc_1")); n != 0 {
+		t.Fatalf("%d rows stored on an API account from a rejected file", n)
 	}
 }
 
 func TestCatchUpWithAnotherZoneIsRefusedUntilRenormalise(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})

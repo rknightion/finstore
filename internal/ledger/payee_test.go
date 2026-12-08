@@ -136,6 +136,7 @@ func (e *env) lastEntry() int64 {
 }
 
 func TestPayeeRuleEntriesNormaliseWithTheEntrysSeqAndTime(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	sample := ptr("MADE UP SHOP")
@@ -213,6 +214,7 @@ func TestPayeeRuleEntriesNormaliseWithTheEntrysSeqAndTime(t *testing.T) {
 // separate and merge on one key are both kept; each clear removes only its own setting, and the
 // row goes when nothing is left.
 func TestSeparateWithMergeOnOneKeyAndEachClear(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	key := "n:made up shop"
@@ -300,6 +302,7 @@ func TestSeparateWithMergeOnOneKeyAndEachClear(t *testing.T) {
 }
 
 func TestInvalidOperatorEntriesAreSkippedAsUnparseable(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Opened: "2029-01-01"}, fAcc{ID: "pot_1", Type: "pot", Parent: "acc_1"})
@@ -357,6 +360,7 @@ func (e *env) parentSlug() string {
 }
 
 func TestAccountScopeEntrySetsAndClearsTheScopeAndKeepsOtherColumns(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("bank-current")
 	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "bank-current", LastDate: ptr("2030-01-31")})
@@ -378,6 +382,7 @@ func TestAccountScopeEntrySetsAndClearsTheScopeAndKeepsOtherColumns(t *testing.T
 
 // A rebuild from raw gives the same four tables and scope as the live run.
 func TestReplayGivesEqualRuleTablesAndScope(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)

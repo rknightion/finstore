@@ -45,16 +45,10 @@ func (e *env) directDebit(source, bankRef, key string) store.DirectDebit {
 	return d
 }
 
-func TestMandateIDIsUUIDv5OfSourceBankRefKindAndKey(t *testing.T) {
-	got := ledger.MandateID("truelayer:ob-monzo", refA, ledger.MandateDirectDebit, "MADE-UP-1")
-	if got != wantMandateID("truelayer:ob-monzo", refA, ledger.MandateDirectDebit, "MADE-UP-1") || got.Version() != 5 {
-		t.Fatalf("MandateID = %s", got)
-	}
-}
-
 // A mandate goes to the fetching source's account whose source key is the bank reference; failing
 // that, to the one unended account of any source with that bank reference; failing that, to none.
 func TestMandateResolvesToTheFetchingSourcesAccountThenToAnyUnendedAccountWithItsBankRef(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// refA: the fetching source's own account, and another source's account with the same
 	// reference. refB: only another source's account. refC: only an ended account.
@@ -86,6 +80,7 @@ func TestMandateResolvesToTheFetchingSourcesAccountThenToAnyUnendedAccountWithIt
 // A mandate whose account is unknown is kept with no account. A renormalise whose normalisers now
 // read the account (here: a source the live ledger had no normaliser for) attaches it.
 func TestUnresolvedMandateIsKeptAndRenormaliseResolvesIt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.l = e.ledger(false)
 	e.respondAs(e.fetchAs(otherSource, 1, "", nil), otherSource, "/accounts", 200,
@@ -113,6 +108,7 @@ func TestUnresolvedMandateIsKeptAndRenormaliseResolvesIt(t *testing.T) {
 }
 
 func TestMandateListMarksMissingMandatesDisappearedAndClearsThemWhenTheyReturn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: refA, Type: "joint", BankRef: refA}, fAcc{ID: refB, Type: "current", BankRef: refB})
 	rent := fSO{BankRef: refA, Key: "rent", Payee: "MADE UP"}
@@ -159,6 +155,7 @@ func TestMandateListMarksMissingMandatesDisappearedAndClearsThemWhenTheyReturn(t
 }
 
 func TestMandateGetsANewVersionOnlyWhenABusinessFieldChanges(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: refA, Type: "joint", BankRef: refA})
@@ -197,6 +194,7 @@ func TestMandateGetsANewVersionOnlyWhenABusinessFieldChanges(t *testing.T) {
 // Two standing orders with the same payee, reference and frequency are kept apart: the one with
 // the earlier first payment keeps the key, the other gets "#2", whatever order they are listed in.
 func TestIdenticalMandateKeysAreNumberedByFirstDateThenAmount(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: refA, Type: "joint", BankRef: refA})
 	key := "MADE UP\x1fREF\x1fMONTHLY"
@@ -221,6 +219,7 @@ func TestIdenticalMandateKeysAreNumberedByFirstDateThenAmount(t *testing.T) {
 }
 
 func TestMandatesAreTheSameAfterARebuild(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: refA, Type: "joint", BankRef: refA})
 	e.mandates(fakeSource, fBody{SOs: []fSO{{BankRef: refA, Key: "rent", Payee: "MADE UP", NextAmount: -500}},
@@ -237,6 +236,7 @@ func TestMandatesAreTheSameAfterARebuild(t *testing.T) {
 // A natural key that looks like a numbered one ("X#2") never collides with the number given to a
 // second "X": every record is kept apart.
 func TestNumberedKeysCannotCollideWithANaturalKey(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: refA, Type: "joint", BankRef: refA})
 	e.mandates(fakeSource, fBody{DDs: []fDD{

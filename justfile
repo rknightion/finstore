@@ -14,6 +14,9 @@ golangci_lint_dir := tools_dir + "/golangci-lint-" + golangci_lint_version
 # renovate: datasource=go depName=github.com/k1LoW/tbls
 tbls_version := "v1.97.0"
 tbls_dir := tools_dir + "/tbls-" + tbls_version
+# renovate: datasource=go depName=github.com/go-gremlins/gremlins
+gremlins_version := "v0.8.0"
+gremlins_dir := tools_dir + "/gremlins-" + gremlins_version
 
 # List available recipes
 default:
@@ -32,6 +35,11 @@ cloud-bootstrap: setup
 _install-golangci-lint:
     mkdir -p {{ golangci_lint_dir }}
     test -x {{ golangci_lint_dir }}/golangci-lint || GOBIN={{ golangci_lint_dir }} go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{ golangci_lint_version }}
+
+[private]
+_install-gremlins:
+    mkdir -p {{ gremlins_dir }}
+    test -x {{ gremlins_dir }}/gremlins || GOBIN={{ gremlins_dir }} go install github.com/go-gremlins/gremlins/cmd/gremlins@{{ gremlins_version }}
 
 # Format Go and Python sources in place
 [group('dev')]
@@ -157,6 +165,53 @@ schema-docs-check:
     trap 'rm -rf "$fresh"' EXIT
     {{ just_executable() }} schema-docs "$fresh/schema" </dev/null
     diff -r docs/schema "$fresh/schema" || { echo "docs/schema is out of date: run 'just schema-docs' and commit the result" >&2; exit 1; }
+
+# Run diff-scoped mutation testing on internal/ledger against base (default origin/main). Needs the PostgreSQL 18 server binaries on PATH.
+[group('check')]
+[no-exit-message]
+mutate-diff base="origin/main": _install-gremlins
+    #!/usr/bin/env bash
+    set -euo pipefail
+    changed="$(
+        {
+            git diff --name-only {{ quote(base) }} -- 'internal/ledger/*.go' ':!internal/ledger/*_test.go'
+            git ls-files --others --exclude-standard -- 'internal/ledger/*.go' ':!internal/ledger/*_test.go'
+        } | sort -u
+    )"
+    if [ -z "$changed" ]; then
+        echo "mutate-diff: no changed production Go files in internal/ledger against {{ base }} (0 mutants); pass"
+        exit 0
+    fi
+    report="$(mktemp)"
+    trap 'rm -f "$report"' EXIT
+    cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+    if [ "$cpus" -ge 4 ]; then
+        workers=2
+        test_cpu=$((cpus / 2))
+        if [ "$test_cpu" -gt 4 ]; then test_cpu=4; fi
+    else
+        workers=1
+        test_cpu="$cpus"
+    fi
+    set +e
+    RAPID_NOFAILFILE=1 {{ gremlins_dir }}/gremlins unleash \
+        --diff {{ quote(base) }} \
+        --threshold-efficacy 75 \
+        --fail-on timed-out,errored \
+        --workers "$workers" \
+        --test-cpu "$test_cpu" \
+        --output "$report" \
+        ./internal/ledger
+    status=$?
+    set -e
+    if [ "$status" -eq 10 ] && [ -s "$report" ]; then
+        zero="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); ms = [m for f in d.get("files", []) for m in f.get("mutations", [])]; print("yes" if all(m.get("status") == "SKIPPED" for m in ms) else "no")' "$report")"
+        if [ "$zero" = "yes" ]; then
+            echo "mutate-diff: 0 mutants in diff against {{ base }}; pass"
+            exit 0
+        fi
+    fi
+    exit "$status"
 
 # The pre-commit gate: Go, PostgreSQL and Python tooling
 [group('check')]

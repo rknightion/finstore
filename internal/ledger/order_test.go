@@ -77,6 +77,7 @@ func businessState(t *testing.T, e *env) string {
 // winners and disappearance depend on the set of files held. The clock is fixed, so every file has
 // the same import time, after every capture; no two captures or statements tie.
 func TestOppositeImportOrdersGiveTheSameState(t *testing.T) {
+	t.Parallel()
 	const fid, avi = "ACC00001234", "PLAN00005678"
 	at := func(day, hour int) time.Time { return time.Date(2030, time.June, day, hour, 0, 0, 0, time.UTC) }
 	buy := trade(fid, "R1", ledger.EventBuy, "EXMP", "2030-01-05", "2030-01-07", "10.5")

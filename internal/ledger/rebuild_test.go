@@ -78,6 +78,7 @@ func scenario(e *env) {
 }
 
 func TestReplayFromEmptyGivesTheIncrementalCore(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)
@@ -118,6 +119,7 @@ func TestReplayFromEmptyGivesTheIncrementalCore(t *testing.T) {
 }
 
 func TestRenormaliseVerifyReportsADifferenceAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)
@@ -144,6 +146,7 @@ func TestRenormaliseVerifyReportsADifferenceAndChangesNothing(t *testing.T) {
 }
 
 func TestRenormaliseSwapRebuildsCoreAndTheViewsStillAnswer(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)
@@ -186,6 +189,7 @@ func TestRenormaliseSwapRebuildsCoreAndTheViewsStillAnswer(t *testing.T) {
 // with a row not yet projected, both --verify and the swap still succeed, and the swap projects
 // the row.
 func TestRenormaliseOverAnOlderRevisionCoreSkipsTheLiveCatchUp(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", BankRef: refA})

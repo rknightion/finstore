@@ -28,6 +28,7 @@ func TestBankRefIsDigitsOnlyJoinedByASpace(t *testing.T) {
 // A stored Monzo /accounts response sets bank_ref on the Monzo account, live and on a rebuild from
 // raw; an account Monzo gives no numbers for (a loan) has none.
 func TestMonzoAccountsRecordTheirBankRefLiveAndOnReplay(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	accounts := `{"accounts":[
 	 {"id":"acc_test_1","type":"uk_retail","description":"made up","created":"2020-01-01T00:00:00Z",

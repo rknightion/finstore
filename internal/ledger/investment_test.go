@@ -165,6 +165,7 @@ func capture(acct, asOf string, capturedAt time.Time, complete bool, contributio
 }
 
 func TestNormaliserRegistrationRefusals(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	e.platform("fid", ledger.ProviderFidelity)
 	e.platform("avi", ledger.ProviderAviva)
@@ -264,6 +265,7 @@ func madeUpNote(acct, reference string, at time.Time) ledger.TradeNoteRec {
 // A result creates a child account, instruments, events, snapshots, valuations, statements and
 // notes, and a byte-identical file adds nothing.
 func TestInvestmentResultCreatesItsRows(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	ctx := context.Background()
 	e.platform("fid", ledger.ProviderFidelity)
@@ -399,6 +401,7 @@ func deref[T any](p *T) any {
 }
 
 func TestHoldingsReplayOutcomes(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	yes, no := ptr(true), ptr(false)
 	zero := ptr(int64(0))
@@ -582,6 +585,7 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 }
 
 func TestStatementFlows(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	yes, no := ptr(true), ptr(false)
 	zero := ptr(int64(0))
@@ -647,6 +651,7 @@ func TestStatementFlows(t *testing.T) {
 }
 
 func TestAcceptGapIsRefusedOnAnInvestmentAccount(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	e.platform("avi", ledger.ProviderAviva)
 	e.invest("avi", fakeAvivaFormat, statementFile("PLAN00000042", "2029-04-06", "2030-04-05", "2030-05-01", 1000, 0, 1100))

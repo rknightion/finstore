@@ -60,6 +60,7 @@ func countOf(t *testing.T, s sdktrace.ReadOnlySpan) int64 {
 
 // A renormalise is a handful of batch spans under the caller's span, never one for a row.
 func TestRenormaliseIsBatchStepSpansUnderTheCallersSpan(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	scenario(e)
 	tr, rec := recordedTracer()
@@ -102,6 +103,7 @@ func TestRenormaliseIsBatchStepSpansUnderTheCallersSpan(t *testing.T) {
 // A renormalise over a core built in another zone tolerates the live catch-up's ErrZoneChanged
 // (the live core is about to be compared or replaced), so that step's span is not an error.
 func TestRenormaliseDoesNotFailTheLiveCatchUpSpanForATolerableZoneChange(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	scenario(e) // projected in UTC
 	tr, rec := recordedTracer()
@@ -141,6 +143,7 @@ func TestRenormaliseDoesNotFailTheLiveCatchUpSpanForATolerableZoneChange(t *test
 }
 
 func TestRenormaliseVerifyHasADiffSpanWithItsCountAndNoSwap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	scenario(e)
 	tr, rec := recordedTracer()
@@ -171,6 +174,7 @@ func TestRenormaliseVerifyHasADiffSpanWithItsCountAndNoSwap(t *testing.T) {
 }
 
 func TestCatchUpIsOneSpanWithTheRowsItAppliedAndAFailureCarriesNoText(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tr, rec := recordedTracer()
 	e.tracer = tr

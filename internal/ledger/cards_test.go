@@ -24,6 +24,7 @@ func (e *env) cardAccounts(keys ...string) {
 // A credit card is slugged <source prefix>-card-<last four> from its key, whatever the order cards
 // arrive in, and is checked by balance_movement.
 func TestCreditCardAccountsAreSluggedByTheirKeyAndCheckedByBalanceMovement(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.cardAccounts("card:9012", "card:5678")
 	e.accounts(fAcc{ID: "card:1111", Type: "credit_card"})
@@ -78,6 +79,7 @@ var cardDay = time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
 // reading that is ahead of the transactions (a purchase in the balance before it is listed) is a
 // difference only when the next reading shows the same one.
 func TestCardBalanceMustMoveByItsTransactions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.cardAccounts("card:5678")
 	const slug = "lloyds-card-5678"
@@ -125,6 +127,7 @@ func TestCardBalanceMustMoveByItsTransactions(t *testing.T) {
 // right. The difference is twice the amount, it reaches the alert through agent.coverage, an
 // operator can accept it, and a rebuild from raw gives the same state.
 func TestCardCheckFailsWhenATransactionSignIsFlipped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.cardAccounts("card:5678", "card:9012")
 	for run := int64(1); run <= 2; run++ {
@@ -166,6 +169,7 @@ func TestCardCheckFailsWhenATransactionSignIsFlipped(t *testing.T) {
 // missing gets one warning with the source and a count, and the count is in the stats. A card that ended is not
 // missing, and a source whose newest list is complete reports 0.
 func TestCardListWarnsOfHeldCardsThatWentMissing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.cardAccounts("card:5678", "card:9012", "card:3456")
 	if stats := e.catchUp(); stats.CardsUnlisted[lloydsSource] != 0 {
@@ -216,6 +220,7 @@ func TestCardListWarnsOfHeldCardsThatWentMissing(t *testing.T) {
 // before the anchoring reading that the bank lists together with its balance change moves nothing.
 // A transaction whose sign is flipped is still a mismatch after both.
 func TestCardAnchoredWhileAPurchaseWasUnlistedClearsWhenItIsListed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.cardAccounts("card:5678")
 	const slug = "lloyds-card-5678"

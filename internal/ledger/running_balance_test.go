@@ -44,22 +44,15 @@ func (e *env) lloydsRecon() store.Reconciliation {
 	return e.recon(wantAccountID(lloydsSource, refA))
 }
 
-func TestLloydsAccountIsNamedByTheSlugPrefixAndChecksRunningBalances(t *testing.T) {
-	e := lloydsEnv(t)
-	a := e.account("lloyds-joint")
-	if a.ID != wantAccountID(lloydsSource, refA) || a.BankRef == nil || *a.BankRef != refA {
-		t.Fatalf("account %+v", a)
-	}
-	if r := e.lloydsRecon(); r.Method != "running_balance" {
-		t.Fatalf("method %q", r.Method)
-	}
-}
-
 // The design's worked example: the previous day closed at 1,000.00; today -200.00 (800.00 after)
 // and +50.00 (850.00 after) sum to -150.00 and close at 850.00. A same-day refund the next day
 // sums to zero and closes at the opening balance.
 func TestDaysThatAddUpToTheirRunningBalancesPass(t *testing.T) {
+	t.Parallel()
 	e := lloydsEnv(t)
+	if a := e.account("lloyds-joint"); a.ID != wantAccountID(lloydsSource, refA) || a.BankRef == nil || *a.BankRef != refA {
+		t.Fatalf("account %+v", a)
+	}
 	e.lloydsRows(2,
 		lloydsRow("r1", "2030-01-01", 100000, "1000.00"),
 		lloydsRow("r2", "2030-01-02", -20000, "800.00"),
@@ -70,7 +63,7 @@ func TestDaysThatAddUpToTheirRunningBalancesPass(t *testing.T) {
 	e.lloydsBalance(2, 85000)
 	e.catchUp()
 	r := e.lloydsRecon()
-	if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
+	if r.Method != "running_balance" || r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
 		!sameDay(r.ReconciledThrough, date("2030-01-03")) || r.LastDiffMinor == nil || *r.LastDiffMinor != 0 || r.LastPassAt == nil {
 		t.Fatalf("reconciliation %+v", r)
 	}
@@ -82,6 +75,7 @@ func TestDaysThatAddUpToTheirRunningBalancesPass(t *testing.T) {
 // The first day of history has no previous close: any opening that some row's balance before
 // gives and that the day's sum takes to one of its running balances passes.
 func TestFirstDayPassesWithAnyFittingOpeningBalance(t *testing.T) {
+	t.Parallel()
 	e := lloydsEnv(t)
 	// Listed in an order that is not the bank's: opening 500.00, -100.00 (400.00), +20.00 (420.00).
 	e.lloydsRows(2,
@@ -96,6 +90,7 @@ func TestFirstDayPassesWithAnyFittingOpeningBalance(t *testing.T) {
 }
 
 func TestFailingDayIsAMismatchNamingItsDate(t *testing.T) {
+	t.Parallel()
 	e := lloydsEnv(t)
 	e.lloydsRows(2,
 		lloydsRow("r1", "2030-01-01", 100000, "1000.00"),
@@ -137,6 +132,7 @@ func TestFailingDayIsAMismatchNamingItsDate(t *testing.T) {
 // The balance reading is taken at another moment than the transactions call, so a difference is
 // a mismatch only when the previous check saw the same one.
 func TestBalanceDifferenceFailsOnlyWhenTheNextReadingRepeatsIt(t *testing.T) {
+	t.Parallel()
 	e := lloydsEnv(t)
 	e.lloydsRows(2, lloydsRow("r1", "2030-01-01", 100000, "1000.00"))
 	e.lloydsBalance(2, 100500)

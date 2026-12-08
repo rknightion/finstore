@@ -101,6 +101,7 @@ func hasGap(r store.CoverageRow, reason string) bool {
 // Two accounts of different sources with one bank reference and neither ended are both a
 // mismatch; ending one clears both, and clearing the end brings the report back.
 func TestSharedBankRefWithoutAnEndIsAMismatchUntilOneAccountEnds(t *testing.T) {
+	t.Parallel()
 	e := cutOver(t)
 	halifax, lloyds := e.account("halifax-joint"), e.account("lloyds-joint")
 	for _, a := range []store.Account{halifax, lloyds} {
@@ -147,6 +148,7 @@ func TestSharedBankRefWithoutAnEndIsAMismatchUntilOneAccountEnds(t *testing.T) {
 // After account_end, the statement account's rows after the date are kept in core but left out
 // of the agent views, so the days the API account holds appear once.
 func TestEndedAccountsLaterRowsAreHiddenAndALaterEntryReplacesTheDate(t *testing.T) {
+	t.Parallel()
 	e := cutOver(t)
 	halifax := e.account("halifax-joint")
 	if n := len(e.agentDates("halifax-joint")); n != 6 {
@@ -192,6 +194,7 @@ func TestEndedAccountsLaterRowsAreHiddenAndALaterEntryReplacesTheDate(t *testing
 // ended account is never import due is shown in internal/store, with dates in the past: these
 // statements are dated in the future.)
 func TestEndedStatementAccountRecordsNoGapAfterItsEnd(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.operator(ledger.EntryAccountAdd, ledger.AccountAdd{Slug: "halifax-joint", Type: "joint", Currency: "GBP", ExpectsImports: true})
 	e.end("halifax-joint", ptr("2030-01-31"))
@@ -222,6 +225,7 @@ func TestEndedStatementAccountRecordsNoGapAfterItsEnd(t *testing.T) {
 }
 
 func TestAccountEndForAnUnknownAccountOrABadDateIsSkipped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "nobody", LastDate: ptr("2030-01-31")})
 	e.addFileAccount("bank-joint")
@@ -237,6 +241,7 @@ func TestAccountEndForAnUnknownAccountOrABadDateIsSkipped(t *testing.T) {
 // An accepted difference's reason is replaced by the shared bank reference report while that
 // holds, and comes back when it clears, live and on a rebuild.
 func TestAcceptedReasonReturnsWhenASharedBankRefClears(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current", BankRef: refA})
 	e.balance(2, "acc_1", 5)
@@ -269,6 +274,7 @@ func TestAcceptedReasonReturnsWhenASharedBankRefClears(t *testing.T) {
 // A statement account ended before every statement it holds has no check left: it is
 // not_checked, and clearing a shared bank reference report does not turn it into a pass.
 func TestAccountEndedBeforeAllItsStatementsIsNotChecked(t *testing.T) {
+	t.Parallel()
 	e := cutOver(t)
 	e.end("halifax-joint", ptr("2029-12-31"))
 	r := e.recon(e.account("halifax-joint").ID)

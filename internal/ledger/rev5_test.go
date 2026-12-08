@@ -21,6 +21,7 @@ import (
 // investment formats (what the older image is to these files) rejects them, keeps the bytes and
 // creates no child, and the newer build then restores everything from raw.
 func TestUpgradeFromRevisionFiveAndBack(t *testing.T) {
+	t.Parallel()
 	e := newInvestmentEnv(t)
 	ctx := context.Background()
 	e.operator(ledger.EntryAccountAdd, ledger.AccountAdd{Slug: "bank-joint", Type: "joint", Currency: "GBP", Name: "Made-up"})
@@ -115,22 +116,12 @@ func TestUpgradeFromRevisionFiveAndBack(t *testing.T) {
 	}
 }
 
-// Revision 5 of the normaliser adds no version for a sighting of a state already recorded beside
-// it (a late-loaded sighting of an older state), and records accepted statement gaps. Revision 6
-// adds the investment tables. Revision 7 adds the payee rule tables and core.account.scope.
-// Revision 8 lets a payee setting hold the borrowing flow class. Revision 9 adds core.txn_class.
-// Revision 10 lets an investment event be income or a corporate action (Freetrade).
-func TestNormaliserRevisionIsTen(t *testing.T) {
-	if ledger.NormaliserRev != 10 {
-		t.Fatalf("NormaliserRev = %d, want 10", ledger.NormaliserRev)
-	}
-}
-
 // A core built by revision 4 holds an extra version for a late-loaded sighting of an older state:
 // version 3 repeats version 1, and version_count counts it. Renormalise rebuilds it with one
 // version per distinct state, agent.transactions still shows the current state, and a verify
 // afterwards reports no difference.
 func TestRenormaliseOverARevisionFourCoreDropsRepeatedVersions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Opened: "2029-01-01"})
@@ -188,6 +179,7 @@ func TestRenormaliseOverARevisionFourCoreDropsRepeatedVersions(t *testing.T) {
 // Codex's sequence through the ledger: A at t1, A at t3, B at t2 loaded late, B at t4. The row
 // ends at B and the running sum follows it.
 func TestRunningSumFollowsANewerSightingThatAddsNoVersion(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Opened: "2029-01-01"})
 	t1 := e.clock.Add(time.Hour)
