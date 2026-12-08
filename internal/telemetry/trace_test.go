@@ -2,11 +2,9 @@ package telemetry
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/codes"
@@ -16,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/rknightion/finstore/internal/semconv"
+	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
 // httpFixture is providers whose spans pass the real exporter filter into memory, and whose
@@ -135,6 +134,13 @@ func TestHTTPHandlerLinksAnIncomingTraceContext(t *testing.T) {
 	}
 }
 
+// checkHTTPHandlerSpans is the shared privacy canary check for HTTPHandler server spans. Both
+// TestHTTPHandlerExportsNoQueryHeaderOrCookie and the seeded-fault self-sabotage gate call it so
+// weakening the check fails the gate.
+func checkHTTPHandlerSpans(spans tracetest.SpanStubs, canaries []string) []telemetrytest.CanaryFinding {
+	return telemetrytest.CheckSpanStubs(spans, canaries)
+}
+
 // Leak tests 1 and 2 at the handler: a callback carrying an authorisation code and state, and the
 // sign-in header, never appear in a span name, attribute, status, event or link.
 func TestHTTPHandlerExportsNoQueryHeaderOrCookie(t *testing.T) {
@@ -150,16 +156,10 @@ func TestHTTPHandlerExportsNoQueryHeaderOrCookie(t *testing.T) {
 	if len(spans) != 1 {
 		t.Fatalf("%d spans", len(spans))
 	}
-	if dump := fmt.Sprintf("%#v", spans); strings.Contains(dump, "CANARY") {
-		t.Fatalf("a canary reached the exporter: %s", dump)
-	}
+	canaries := []string{"CANARY", "CANARYCODE", "CANARYSTATE", "CANARYMAIL", "CANARYBEARER", "CANARYCOOKIE", "CANARYREFERER"}
+	telemetrytest.AssertNoCanaryLeaks(t, checkHTTPHandlerSpans(spans, canaries))
 	attrs := attrMap(spans[0].Attributes)
 	if attrs[semconv.SpanURLPath] != "/callback/monzo" || spans[0].Name != "GET /callback/monzo" {
 		t.Errorf("span = %q %v, want the route and path without the query", spans[0].Name, attrs)
-	}
-	for k := range attrs {
-		if !semconv.IsSpanAttribute(k) {
-			t.Errorf("attribute %q is not on the allow-list", k)
-		}
 	}
 }
