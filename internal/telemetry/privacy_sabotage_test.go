@@ -660,6 +660,15 @@ func TestPrivacyCanarySelfSabotageLogPaths(t *testing.T) {
 		})
 	}
 
+	// slog.NewJSONHandler emits duplicate keys when With and the log call share a key;
+	// CheckLogOutput must inspect every occurrence rather than collapsing keys into a map.
+	t.Run("allowed-surface/duplicate allowed account key from slog With overwritten by clean value", func(t *testing.T) {
+		var stderr bytes.Buffer
+		l := NewLogger(&stderr, slog.LevelInfo)
+		l.With(semconv.LogAccount, sabotageAccountNumber).Info("sync", semconv.LogAccount, "clean")
+		assertCaught(t, telemetrytest.CheckLogOutput(stderr.String(), canaries), "log.attr", sabotageAccountNumber)
+	})
+
 	// Seeded fault simulating a weakened/bypassed filterHandler: disallowed keys carrying OAuth
 	// tokens and financial PII must still be caught on both stderr JSON and OTLP /v1/logs.
 	t.Run("bypassed-filter/disallowed keys caught on stderr and OTLP", func(t *testing.T) {

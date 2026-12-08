@@ -320,6 +320,30 @@ func TestCheckLogOutputCatchesEverySeededSurface(t *testing.T) {
 			wantSurface: "log.attr",
 			wantCanary:  description,
 		},
+		{
+			name:        "duplicate json attribute key with earlier canary overwritten by later clean value",
+			raw:         `{"level":"INFO","msg":"sync","account":"84920173","account":"clean"}` + "\n",
+			wantSurface: "log.attr",
+			wantCanary:  accountNo,
+		},
+		{
+			name:        "duplicate json msg key with earlier canary overwritten by later clean value",
+			raw:         `{"level":"INFO","msg":"callback CANARY-OAUTH-CODE\u00267c2x","msg":"clean"}` + "\n",
+			wantSurface: "log.body",
+			wantCanary:  oauthCode,
+		},
+		{
+			name:        "duplicate nested json group with earlier canary overwritten by later clean group",
+			raw:         `{"level":"INFO","msg":"sync","req":{"account":"GB00TEST10203084920173"},"req":{"account":"clean"}}` + "\n",
+			wantSurface: "log.attr",
+			wantCanary:  iban,
+		},
+		{
+			name:        "duplicate trace_id key with earlier canary followed by valid hex trace_id",
+			raw:         `{"level":"INFO","msg":"sync","trace_id":"SYNTHETIC-PAYEE-CORP-4k2m","trace_id":"0af7651916cd43dd8448eb211c80319c"}` + "\n",
+			wantSurface: "log.attr",
+			wantCanary:  payee,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -290,39 +290,85 @@ func isHexLen(s string, want int) bool {
 	return true
 }
 
-func scanJSONValue(findings *[]CanaryFinding, path string, val any, canaries []string) {
-	switch x := val.(type) {
-	case map[string]any:
-		for k, v := range x {
-			nextPath := k
-			if path != "" {
-				nextPath = path + "." + k
-			}
-			scanText(findings, "log.attr", fmt.Sprintf("log key %q", nextPath), k, canaries)
-			// Skip valid hex trace_id/span_id values added by traceIDHandler so a
-			// numeric canary cannot collide with a random trace or span ID.
-			if path == "" && (k == "trace_id" || k == "span_id") {
-				if s, ok := v.(string); ok {
-					want := 32
-					if k == "span_id" {
-						want = 16
-					}
-					if isHexLen(s, want) {
-						continue
-					}
+func scanJSONObject(dec *json.Decoder, findings *[]CanaryFinding, path string, canaries []string) error {
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		k, ok := ktok.(string)
+		if !ok {
+			return fmt.Errorf("expected string key, got %T", ktok)
+		}
+		nextPath := k
+		if path != "" {
+			nextPath = path + "." + k
+		}
+		scanText(findings, "log.attr", fmt.Sprintf("log key %q", nextPath), k, canaries)
+
+		vtok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		// Skip valid hex trace_id/span_id values added by traceIDHandler so a
+		// numeric canary cannot collide with a random trace or span ID.
+		if path == "" && (k == "trace_id" || k == "span_id") {
+			if s, ok := vtok.(string); ok {
+				want := 32
+				if k == "span_id" {
+					want = 16
 				}
-			}
-			if path == "" && k == semconv.LogMsg {
-				if s, ok := v.(string); ok {
-					scanText(findings, "log.body", "log message", s, canaries)
+				if isHexLen(s, want) {
 					continue
 				}
 			}
-			scanJSONValue(findings, nextPath, v, canaries)
 		}
-	case []any:
-		for i, item := range x {
-			scanJSONValue(findings, fmt.Sprintf("%s[%d]", path, i), item, canaries)
+		if path == "" && k == semconv.LogMsg {
+			if s, ok := vtok.(string); ok {
+				scanText(findings, "log.body", "log message", s, canaries)
+				continue
+			}
+		}
+		if err := scanJSONToken(dec, findings, nextPath, vtok, canaries); err != nil {
+			return err
+		}
+	}
+	end, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if end != json.Delim('}') {
+		return fmt.Errorf("expected }, got %v", end)
+	}
+	return nil
+}
+
+func scanJSONToken(dec *json.Decoder, findings *[]CanaryFinding, path string, tok json.Token, canaries []string) error {
+	switch x := tok.(type) {
+	case json.Delim:
+		switch x {
+		case '{':
+			return scanJSONObject(dec, findings, path, canaries)
+		case '[':
+			for i := 0; dec.More(); i++ {
+				elem, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				if err := scanJSONToken(dec, findings, fmt.Sprintf("%s[%d]", path, i), elem, canaries); err != nil {
+					return err
+				}
+			}
+			end, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if end != json.Delim(']') {
+				return fmt.Errorf("expected ], got %v", end)
+			}
+			return nil
+		default:
+			return fmt.Errorf("unexpected delimiter %v", x)
 		}
 	case string:
 		scanText(findings, "log.attr", fmt.Sprintf("log field %q", path), x, canaries)
@@ -334,11 +380,33 @@ func scanJSONValue(findings *[]CanaryFinding, path string, val any, canaries []s
 	default:
 		scanText(findings, "log.attr", fmt.Sprintf("log field %q", path), fmt.Sprint(x), canaries)
 	}
+	return nil
+}
+
+// scanJSONLine streams a single JSON object line with json.Decoder.Token so
+// duplicate keys (such as slog.With followed by the same key on the call) are
+// all inspected rather than collapsed into a map.
+func scanJSONLine(line string, canaries []string) ([]CanaryFinding, bool) {
+	dec := json.NewDecoder(strings.NewReader(line))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	var lineFindings []CanaryFinding
+	if err := scanJSONObject(dec, &lineFindings, "", canaries); err != nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return lineFindings, true
 }
 
 // CheckLogOutput inspects JSON-lines (or plain text) log output for canary
-// leaks across messages, top-level attributes and nested groups. Empty log
-// output is reported as a finding so a discarded logger cannot pass vacuously.
+// leaks across messages, top-level attributes and nested groups, including
+// duplicate keys in a JSON object. Empty log output is reported as a finding
+// so a discarded logger cannot pass vacuously.
 func CheckLogOutput(raw string, canaries []string) []CanaryFinding {
 	findings := validateCanaries(canaries)
 	if len(findings) > 0 {
@@ -353,15 +421,9 @@ func CheckLogOutput(raw string, canaries []string) []CanaryFinding {
 		if line == "" {
 			continue
 		}
-		dec := json.NewDecoder(strings.NewReader(line))
-		dec.UseNumber()
-		var obj map[string]any
-		if err := dec.Decode(&obj); err == nil && obj != nil {
-			var extra any
-			if err := dec.Decode(&extra); err == io.EOF {
-				scanJSONValue(&findings, "", obj, canaries)
-				continue
-			}
+		if lineFindings, ok := scanJSONLine(line, canaries); ok {
+			findings = append(findings, lineFindings...)
+			continue
 		}
 		scanText(&findings, "log.raw", fmt.Sprintf("log line %d", i+1), line, canaries)
 	}
