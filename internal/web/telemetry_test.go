@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,17 +19,19 @@ import (
 
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/telemetry"
+	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
 // traced is a web server behind the real telemetry.HTTPHandler whose spans and metrics go to
 // memory. The spans are the raw ones, before the exporter allow-list, so a value that is absent
 // here is absent for any exporter.
 type traced struct {
-	h      http.Handler
-	mem    *tracetest.InMemoryExporter
-	reader *sdkmetric.ManualReader
-	logs   *bytes.Buffer
-	three  *threeSources
+	h         http.Handler
+	mem       *tracetest.InMemoryExporter
+	reader    *sdkmetric.ManualReader
+	logs      *bytes.Buffer
+	three     *threeSources
+	providers *telemetry.Providers
 }
 
 // newTraced builds the traced server. Each extraAllowed address is added to the allow-list.
@@ -66,7 +67,7 @@ func newTraced(t *testing.T, extraAllowed ...string) *traced {
 	}
 	three.h = s.Handler()
 	p := &telemetry.Providers{Meter: mp.Meter("test"), MeterProvider: mp, TracerProvider: tp}
-	return &traced{h: telemetry.HTTPHandler(three.h, p), mem: mem, reader: reader, logs: logs, three: three}
+	return &traced{h: telemetry.HTTPHandler(three.h, p), mem: mem, reader: reader, logs: logs, three: three, providers: p}
 }
 
 func (tr *traced) do(method, target string, header map[string]string) *httptest.ResponseRecorder {
@@ -260,6 +261,26 @@ func TestTheConnectorRunsInsideTheCallbackSpan(t *testing.T) {
 	}
 }
 
+// checkWebCanaries runs the shared privacy canary assertions against a traced web server's spans,
+// logs and metrics. Both the clean canary tests below and the seeded-fault self-sabotage gate call
+// it so weakening any check fails the gate.
+func checkWebCanaries(t *testing.T, tr *traced, canaries []string, wantLogs, wantMetrics bool) []telemetrytest.CanaryFinding {
+	t.Helper()
+	var findings []telemetrytest.CanaryFinding
+	findings = append(findings, telemetrytest.CheckSpanStubs(tr.mem.GetSpans(), canaries)...)
+	if wantLogs {
+		findings = append(findings, telemetrytest.CheckLogOutput(tr.logs.String(), canaries)...)
+	}
+	if wantMetrics {
+		var rm metricdata.ResourceMetrics
+		if err := tr.reader.Collect(context.Background(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		findings = append(findings, telemetrytest.CheckMetrics(&rm, canaries)...)
+	}
+	return findings
+}
+
 // Leak tests 1 and 2 through the whole handler, for both callback routes: the authorisation code
 // and the state a callback carries are in no span, log line or metric.
 func TestACallbackWithCanaryCodeAndStateLeaksNothing(t *testing.T) {
@@ -270,6 +291,7 @@ func TestACallbackWithCanaryCodeAndStateLeaksNothing(t *testing.T) {
 		canaryCode    = "CANARYCODE-" + codeFragment
 		canaryState   = "CANARYSTATE-" + stateFragment
 	)
+	canaries := []string{"CANARY", codeFragment, stateFragment, canaryCode, canaryState}
 	for _, route := range []string{"/callback/monzo", "/callback/truelayer"} {
 		t.Run(route, func(t *testing.T) {
 			tr := newTraced(t)
@@ -287,24 +309,7 @@ func TestACallbackWithCanaryCodeAndStateLeaksNothing(t *testing.T) {
 			if got := attrs(span)[semconv.SpanConnectOutcome]; got != "exchanged" {
 				t.Fatalf("outcome = %q, want exchanged", got)
 			}
-
-			var rm metricdata.ResourceMetrics
-			if err := tr.reader.Collect(context.Background(), &rm); err != nil {
-				t.Fatal(err)
-			}
-			everything := map[string]string{
-				"spans":   fmt.Sprintf("%#v", tr.mem.GetSpans()),
-				"logs":    tr.logs.String(),
-				"metrics": fmt.Sprintf("%#v", rm),
-			}
-			for what, text := range everything {
-				if text == "" {
-					t.Errorf("%s is empty: the test would prove nothing", what)
-				}
-				if strings.Contains(text, "CANARY") || strings.Contains(text, codeFragment) || strings.Contains(text, stateFragment) {
-					t.Errorf("a canary reached the %s: %s", what, text)
-				}
-			}
+			telemetrytest.AssertNoCanaryLeaks(t, checkWebCanaries(t, tr, canaries, true, true))
 		})
 	}
 }
@@ -318,9 +323,8 @@ func TestAFailedExchangeWithCanaryValuesLeaksNothing(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status %d", rec.Code)
 	}
-	if dump := fmt.Sprintf("%#v %s", tr.mem.GetSpans(), tr.logs.String()); strings.Contains(dump, "CANARY") {
-		t.Fatalf("a canary reached a span or a log line: %s", dump)
-	}
+	canaries := []string{"CANARY", "CANARYCODE", "CANARYSTATE", "CANARYERR"}
+	telemetrytest.AssertNoCanaryLeaks(t, checkWebCanaries(t, tr, canaries, true, true))
 }
 
 // Leak test 2: the signed-in address the proxy passes in the configured identity header reaches
@@ -354,23 +358,8 @@ func TestTheSignedInAddressLeaksNothing(t *testing.T) {
 	if n := len(tr.spanNamedAll(semconv.SpanConnect)); n != 4 {
 		t.Fatalf("%d connect spans, want 4: the requests did not reach the handler", n)
 	}
-	var rm metricdata.ResourceMetrics
-	if err := tr.reader.Collect(context.Background(), &rm); err != nil {
-		t.Fatal(err)
-	}
-	everything := map[string]string{
-		"spans":   fmt.Sprintf("%#v", tr.mem.GetSpans()),
-		"logs":    tr.logs.String(),
-		"metrics": fmt.Sprintf("%#v", rm),
-	}
-	for what, text := range everything {
-		if text == "" {
-			t.Errorf("%s is empty: the test would prove nothing", what)
-		}
-		if strings.Contains(text, canaryPrefix) || strings.Contains(text, canarySuffix) || strings.Contains(text, canaryDomain) {
-			t.Errorf("the signed-in address reached the %s", what)
-		}
-	}
+	canaries := []string{canaryPrefix, canarySuffix, canaryDomain, canary}
+	telemetrytest.AssertNoCanaryLeaks(t, checkWebCanaries(t, tr, canaries, true, true))
 }
 
 // spanNamedAll returns every span with this name.

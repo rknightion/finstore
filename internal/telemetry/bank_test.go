@@ -226,37 +226,7 @@ func names(spans []telemetrytest.Span) []string {
 func TestNoCanaryReachesTheCollectorFromBankCalls(t *testing.T) {
 	sink, _, _ := exportedBankCalls(t)
 	canaries := []string{canaryClientSecret, canaryAccess, canaryRefresh, canaryBearer, canaryQuery, canaryBankText, canaryAccountID}
-	check := func(where, text string) {
-		for _, c := range canaries {
-			if strings.Contains(text, c) {
-				t.Errorf("%s carries %q: %q", where, c, text)
-			}
-		}
-	}
-	if len(sink.Spans()) == 0 {
-		t.Fatal("no spans were exported")
-	}
-	for _, s := range sink.Spans() {
-		check("span name", s.Name)
-		check("span status of "+s.Name, s.StatusMessage)
-		for k, v := range s.Attrs {
-			check("span "+s.Name+" key "+k, k)
-			check("span "+s.Name+" attribute "+k, v)
-		}
-		for k, v := range s.Resource {
-			check("resource "+k, v)
-		}
-	}
-	for _, r := range sink.Requests() {
-		check("a raw export body", string(r.Body))
-	}
-	for name, m := range sink.Metrics() {
-		for _, p := range m.Points {
-			for k, v := range p.Attrs {
-				check("metric "+name+" attribute "+k, v)
-			}
-		}
-	}
+	telemetrytest.AssertNoCanaryLeaks(t, telemetrytest.CheckSink(sink, canaries, telemetrytest.RequireSpans(), telemetrytest.RequireMetrics()))
 }
 
 // Leak test 9: the bank sees no traceparent, tracestate or baggage, with a propagator installed

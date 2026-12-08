@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rknightion/finstore/internal/semconv"
+	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
 func decode(t *testing.T, buf *bytes.Buffer) map[string]any {
@@ -35,9 +36,7 @@ func TestFilterDropsDisallowedKeys(t *testing.T) {
 		slog.Group("nested", slog.String("endpoint", "accounts"), slog.String("password", "SECRET-MARKER-4")),
 	)
 	out := buf.String()
-	if strings.Contains(out, "SECRET-MARKER") || strings.Contains(out, "bank.example.test") {
-		t.Fatalf("a disallowed value reached the output: %s", out)
-	}
+	telemetrytest.AssertNoCanaryLeaks(t, telemetrytest.CheckLogOutput(out, []string{"SECRET-MARKER", "bank.example.test"}))
 	m := decode(t, &buf)
 	if m["source"] != "monzo" || m["count"] != float64(3) || m["msg"] != "sync done" {
 		t.Errorf("allowed fields missing: %s", out)
@@ -60,9 +59,7 @@ func TestFilterWithAttrsAndWithGroup(t *testing.T) {
 		With("fetch_id", 9, "url", "SECRET-MARKER-6")
 	l.Info("x", "status", 200, "header", errors.New("SECRET-MARKER-7"))
 	out := buf.String()
-	if strings.Contains(out, "SECRET-MARKER") {
-		t.Fatalf("marker leaked: %s", out)
-	}
+	telemetrytest.AssertNoCanaryLeaks(t, telemetrytest.CheckLogOutput(out, []string{"SECRET-MARKER"}))
 	m := decode(t, &buf)
 	if m["run_id"] != float64(7) {
 		t.Errorf("WithAttrs allowed field lost: %s", out)
