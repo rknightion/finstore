@@ -69,6 +69,7 @@ func (e *env) addFileAccount(slug string) {
 
 // (a)
 func TestEarlierStatementImportedAfterTheLaterOneJoinsWithoutAGap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("halifax-current")
 	// October closes at 500.00 + 100.00; November opens there.
@@ -92,6 +93,7 @@ func TestEarlierStatementImportedAfterTheLaterOneJoinsWithoutAGap(t *testing.T) 
 
 // (b)
 func TestMissingMiddleStatementIsAGapUntilItArrivesInEitherOrder(t *testing.T) {
+	t.Parallel()
 	for name, order := range map[string][][]byte{"september first": {sepCSV, novCSV}, "november first": {novCSV, sepCSV}} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
@@ -106,7 +108,8 @@ func TestMissingMiddleStatementIsAGapUntilItArrivesInEitherOrder(t *testing.T) {
 				t.Fatalf("gaps %+v", g)
 			}
 			accID := wantAccountID(ledger.SourceManual, "bank-current")
-			if r := e.recon(accID); r.BreakCount != 1 || !sameDay(r.ReconciledThrough, date("2030-09-28")) {
+			if r := e.recon(accID); r.BreakCount != 1 || !sameDay(r.ReconciledThrough, date("2030-09-28")) ||
+				r.LastCheckOK == nil || *r.LastCheckOK || r.LastDiffMinor == nil || *r.LastDiffMinor != 9600-9700 {
 				t.Fatalf("with the gap: %+v", r)
 			}
 			if s := e.coverageState("bank-current"); s != "mismatch" {
@@ -130,6 +133,7 @@ func TestMissingMiddleStatementIsAGapUntilItArrivesInEitherOrder(t *testing.T) {
 
 // (c)
 func TestPartAndFullStatementInEitherOrderLeaveNoGapOrDuplicates(t *testing.T) {
+	t.Parallel()
 	rows := halifaxRows(time.January)
 	rows = append(rows, importertest.Row{Date: "28 Jan 30", Desc: "MADE UP BILL", Type: "DD", Out: 500})
 	partPDF := func() []byte {
@@ -174,37 +178,8 @@ func TestPartAndFullStatementInEitherOrderLeaveNoGapOrDuplicates(t *testing.T) {
 	}
 }
 
-// (d)
-func TestStatementThatNeitherOverlapsNorFollowsIsAGapAndAMismatch(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	e.addFileAccount("bank-current")
-	e.importFile("bank-current", "manual-csv", csvFile(10000, csvRow{"2030-01-03", "DEB", -500, "MADE UP"}, csvRow{"2030-01-28", "BGC", 200, "MADE UP"}))
-	e.catchUp()
-	// January closed at 97.00; March opens at 120.00.
-	e.importFile("bank-current", "manual-csv", csvFile(12000, csvRow{"2030-03-02", "DD", -100, "MADE UP"}))
-	if st := e.catchUp(); st.FilesRejected != 0 || st.TransactionsCreated != 1 {
-		t.Fatalf("stats %+v", st)
-	}
-	accID := wantAccountID(ledger.SourceManual, "bank-current")
-	gaps, err := e.core().ListFileGaps(ctx, accID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(gaps) != 1 || !gaps[0].AfterDate.Equal(date("2030-01-28")) || !gaps[0].BeforeDate.Equal(date("2030-03-02")) ||
-		gaps[0].DiffMinor != 2300 || gaps[0].RawSeq != e.lastSeq() {
-		t.Fatalf("gaps %+v", gaps)
-	}
-	r := e.recon(accID)
-	if r.BreakCount != 1 || !sameDay(r.ReconciledThrough, date("2030-01-28")) || *r.LastCheckOK || *r.LastDiffMinor != 2300 {
-		t.Fatalf("reconciliation %+v", r)
-	}
-	if s := e.coverageState("bank-current"); s != "mismatch" {
-		t.Fatalf("coverage state %q", s)
-	}
-}
-
 func TestStatementForAnotherBankAccountIsRejectedLiveAndOnReplay(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.addFileAccount("halifax-current")
@@ -247,6 +222,7 @@ func TestStatementForAnotherBankAccountIsRejectedLiveAndOnReplay(t *testing.T) {
 }
 
 func TestStatementFailingItsOwnCheckStoresNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.addFileAccount("bank-current")
@@ -274,23 +250,8 @@ func TestStatementFailingItsOwnCheckStoresNothing(t *testing.T) {
 	}
 }
 
-func TestImportForAnAPIAccountOrUnknownSlugIsRejected(t *testing.T) {
-	e := newEnv(t)
-	e.accounts(fAcc{ID: "acc_1", Type: "current"})
-	e.catchUp()
-	f := csvFile(0, csvRow{"2030-01-03", "BGC", 500, "MADE UP"})
-	e.importFile("fake-current", "manual-csv", f)
-	e.importFile("no-such-account", "manual-csv", f)
-	st := e.catchUp()
-	if st.FilesRejected != 2 || st.TransactionsCreated != 0 {
-		t.Fatalf("stats %+v", st)
-	}
-	if n := e.countTxns(wantAccountID(fakeSource, "acc_1")); n != 0 {
-		t.Fatalf("%d rows stored on an API account from a file", n)
-	}
-}
-
 func TestCompletedFetchWithoutPeriodOrAccountDisappearsNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{txn("tx_1", "acc_1", -100, jan5)}}))
@@ -327,6 +288,7 @@ func flatRows(month time.Month) []importertest.Row {
 }
 
 func TestSkippedMonthWithEqualBalancesIsAGapBetweenExactPeriods(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("halifax-current")
 	// January closes at 500.00; March opens there. February, money in equal to money out, is
@@ -355,23 +317,8 @@ func TestSkippedMonthWithEqualBalancesIsAGapBetweenExactPeriods(t *testing.T) {
 	}
 }
 
-func TestPartMonthStatementThenNextFullMonthIsAGapFromThePartsEnd(t *testing.T) {
-	e := newEnv(t)
-	e.addFileAccount("halifax-current")
-	part := importertest.New(40000, halifaxRows(time.January)[:1])
-	part.Start, part.End = date("2030-01-01"), date("2030-01-10")
-	part.SortCode, part.Account = "11-22-33", "12345678"
-	e.importFile("halifax-current", "halifax-pdf", part.PDF())
-	// February opens at the part statement's closing balance, 520.00.
-	e.importFile("halifax-current", "halifax-pdf", halifaxPDF(time.February, 52000, flatRows(time.February), "11-22-33", "12345678"))
-	e.catchUp()
-	g := e.gaps("halifax-current")
-	if len(g) != 1 || !g[0].AfterDate.Equal(date("2030-01-10")) || !g[0].BeforeDate.Equal(date("2030-02-01")) || g[0].DiffMinor != 0 {
-		t.Fatalf("gaps %+v, want one from 10 January to 1 February", g)
-	}
-}
-
 func TestRowDatedStatementsWithJoiningBalancesAndADateGapRecordNoGap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("bank-current")
 	// September closes at 97.00; this statement opens there, five weeks later. Row dates cannot

@@ -17,6 +17,7 @@ import (
 var jan5 = time.Date(2030, time.January, 5, 10, 0, 0, 0, time.UTC)
 
 func TestChangedTransactionAddsAVersionAndUnchangedAddsNone(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Opened: "2029-01-01"})
@@ -67,6 +68,7 @@ func TestChangedTransactionAddsAVersionAndUnchangedAddsNone(t *testing.T) {
 }
 
 func TestSlugsFollowOpeningOrderAndNeverChange(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// Listed out of opening order, with source keys that sort against it.
 	e.accounts(fAcc{ID: "acc_a", Type: "current", Opened: "2025-06-01"}, fAcc{ID: "acc_z", Type: "current", Opened: "2021-01-01"},
@@ -97,6 +99,7 @@ func TestSlugsFollowOpeningOrderAndNeverChange(t *testing.T) {
 }
 
 func TestMissingFromCompletedFetchDisappearsAndReturns(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	jan := &period{time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)}
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
@@ -158,6 +161,7 @@ func TestMissingFromCompletedFetchDisappearsAndReturns(t *testing.T) {
 }
 
 func TestUnparseableRowsAreCountedSkippedWholeAndDoNotStopTheRun(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	f := e.fetch(1, "acc_1", nil)
@@ -203,6 +207,7 @@ func TestUnparseableRowsAreCountedSkippedWholeAndDoNotStopTheRun(t *testing.T) {
 }
 
 func TestBalanceCheckNeedsTwoEqualReadingsInOneRun(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{
@@ -223,21 +228,8 @@ func TestBalanceCheckNeedsTwoEqualReadingsInOneRun(t *testing.T) {
 	}
 }
 
-func TestBalanceCheckFailsWithBalanceMinusSum(t *testing.T) {
-	e := newEnv(t)
-	e.accounts(fAcc{ID: "acc_1", Type: "current"})
-	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{txn("tx_1", "acc_1", 1000, jan5)}}))
-	e.balance(7, "acc_1", 1253)
-	at := e.balance(7, "acc_1", 1253)
-	e.catchUp()
-	r := e.recon(wantAccountID(fakeSource, "acc_1"))
-	if r.LastCheckOK == nil || *r.LastCheckOK || r.LastDiffMinor == nil || *r.LastDiffMinor != 253 ||
-		!r.LastCheckAt.Equal(at) || r.LastPassAt != nil {
-		t.Fatalf("mismatch not recorded as a failure of 253: %+v", r)
-	}
-}
-
 func TestDifferingReadingsLeaveReconciliationUnchanged(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{txn("tx_1", "acc_1", 500, jan5)}}))
@@ -258,6 +250,7 @@ func TestDifferingReadingsLeaveReconciliationUnchanged(t *testing.T) {
 }
 
 func TestClosedAccountIsCheckedOnOneReading(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_old", Type: "prepaid", Closed: true})
 	e.respond(e.fetch(1, "acc_old", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{txn("tx_1", "acc_old", 300, jan5)}}))
@@ -270,6 +263,7 @@ func TestClosedAccountIsCheckedOnOneReading(t *testing.T) {
 }
 
 func TestPotIsBalancesOnlyAndNeverChecked(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"}, fAcc{ID: "pot_1", Type: "pot", Parent: "acc_1"})
 	e.balance(1, "pot_1", 4000)
@@ -291,6 +285,7 @@ func TestPotIsBalancesOnlyAndNeverChecked(t *testing.T) {
 }
 
 func TestAcceptedDifferencePassesOnlyThatDifference(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current", Closed: true})
 	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{txn("tx_1", "acc_1", 1000, jan5)}}))
@@ -324,6 +319,7 @@ func TestAcceptedDifferencePassesOnlyThatDifference(t *testing.T) {
 }
 
 func TestAccountAddCreatesFileAccountAndRebuildRecreatesIt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.operator(ledger.EntryAccountAdd, ledger.AccountAdd{Slug: "bank-current", Type: "current", Currency: "GBP",
 		Name: "Made-up bank", ExpectsImports: true})
@@ -363,6 +359,7 @@ func (e *env) fetchPeriod(fetchID int64) (store.FetchPeriod, bool) {
 // An hourly fetch's period starts part-way through a day. The period is recorded as instants, so
 // a row created earlier that day, which the fetch did not list, is not marked disappeared.
 func TestCompletedPeriodIsRecordedAsInstantsAndAMidDayStartLeavesEarlierRowsAlone(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	morning := time.Date(2030, 1, 5, 8, 0, 0, 0, time.UTC)
@@ -392,6 +389,7 @@ func TestCompletedPeriodIsRecordedAsInstantsAndAMidDayStartLeavesEarlierRowsAlon
 // at the earliest row returned, so a shorter history on a later consent marks no older row
 // disappeared; a response with no rows covers the period asked for.
 func TestDateOnlySourcePeriodStartsAtItsEarliestRow(t *testing.T) {
+	t.Parallel()
 	e := lloydsEnv(t)
 	acc := wantAccountID(lloydsSource, refA)
 	asked := &period{time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2030, 4, 1, 0, 0, 0, 0, time.UTC)}

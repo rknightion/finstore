@@ -35,6 +35,7 @@ var febGap = ledger.AcceptGap{Slug: "halifax-current", AfterDate: "2030-01-31", 
 // last statement and agent.coverage reports no gap. The reason is kept on the gap, and a rebuild
 // from raw gives the same.
 func TestAcceptedGapWithNoDifferenceIsNoLongerAMismatchAndIsReplayedFromRaw(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.janAndMarch(50000)
 	if s := e.coverageState("halifax-current"); s != "mismatch" {
@@ -83,6 +84,7 @@ func TestAcceptedGapWithNoDifferenceIsNoLongerAMismatchAndIsReplayedFromRaw(t *t
 // A gap whose statements do not join (the closing balance before it differs from the opening
 // balance after it) stays open whatever the operator entry says.
 func TestAcceptGapForAGapWithADifferenceChangesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.janAndMarch(60000)
 	e.operator(ledger.EntryAcceptGap, febGap)
@@ -102,6 +104,7 @@ func TestAcceptGapForAGapWithADifferenceChangesNothing(t *testing.T) {
 // An accept_gap entry for an unknown account, an account an API feeds, or with a bad payload is
 // counted unparseable and skipped.
 func TestAcceptGapForAnUnknownOrAPIAccountOrABadPayloadIsSkipped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current"})
 	e.catchUp()

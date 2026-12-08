@@ -61,6 +61,7 @@ func (e *env) pendingSnapAt(account string, rows ...fPending) time.Time {
 // records when nothing was pending; the agent view shows the newest rows with their account and
 // source, and pending_as_of on agent.accounts says how fresh they are.
 func TestPendingSnapshotReplacesThePreviousOneAndAnEmptyOneClearsIt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.respondAs(e.fetchAs(lloydsSource, 1, "", nil), lloydsSource, "/accounts", 200,
 		body(fBody{Accounts: []fAcc{{ID: refA, Type: "joint", BankRef: refA}}}))
@@ -119,6 +120,7 @@ func TestPendingSnapshotReplacesThePreviousOneAndAnEmptyOneClearsIt(t *testing.T
 // The agent view leaves out an ended account's pending rows, like the other views, and never shows
 // a row of an account that has no pending snapshot.
 func TestPendingViewLeavesOutEndedAccounts(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.respondAs(e.fetchAs(lloydsSource, 1, "", nil), lloydsSource, "/accounts", 200,
 		body(fBody{Accounts: []fAcc{{ID: refA, Type: "joint", BankRef: refA}, {ID: refB, Type: "current", BankRef: refB}}}))
@@ -142,6 +144,7 @@ func TestPendingViewLeavesOutEndedAccounts(t *testing.T) {
 // ledger does not hold is skipped the same way. The rows a normaliser left out are counted and
 // logged without any of their text.
 func TestBadPendingSnapshotsAreSkippedWithoutStoppingTheProjection(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.respondAs(e.fetchAs(lloydsSource, 1, "", nil), lloydsSource, "/accounts", 200,
 		body(fBody{Accounts: []fAcc{{ID: refA, Type: "joint", BankRef: refA}}}))

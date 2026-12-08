@@ -30,6 +30,7 @@ func detailJSON(t *testing.T, raw json.RawMessage, want string) {
 // A core built by revision 3 holds its cards as balances_only, with no anchor_diff_minor.
 // Renormalise rebuilds it with the cards checked by balance_movement, from raw.
 func TestRenormaliseOverARevisionThreeCoreChecksTheCards(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.cardAccounts("card:5678")
@@ -60,6 +61,7 @@ func TestRenormaliseOverARevisionThreeCoreChecksTheCards(t *testing.T) {
 // A core built by revision 2 has no detail column and no pending tables. Renormalise rebuilds it
 // with them, filled from raw, and a verify afterwards reports no difference.
 func TestRenormaliseOverARevisionTwoCoreRebuildsItAndVerifyThenFindsNoDifference(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
 	e.accounts(fAcc{ID: "acc_1", Type: "current", BankRef: refA, Detail: json.RawMessage(`{"display_name":"Made Up"}`)})
@@ -100,6 +102,7 @@ func TestRenormaliseOverARevisionTwoCoreRebuildsItAndVerifyThenFindsNoDifference
 
 // Ending an account reads it and writes it back; its detail survives.
 func TestAccountEndKeepsTheAccountDetail(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.accounts(fAcc{ID: "acc_1", Type: "current", BankRef: refA, Detail: json.RawMessage(`{"display_name":"Made Up"}`)})
 	e.catchUp()
