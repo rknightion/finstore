@@ -155,7 +155,6 @@ func TestRefusals(t *testing.T) {
 		{"nil", nil, pdfdoc.ErrMalformed},
 		// Each of these makes the library panic, and Read must turn it into one fixed error.
 		{"panic, Tj with too many operands", pdfdoctest.Build([][]byte{page("BT /F1 9 Tf 1 2 (" + marker + ") Tj ET\n")}, pdfdoctest.Options{}), pdfdoc.ErrUnreadable},
-		{"panic, Q without q", pdfdoctest.Build([][]byte{page("Q\n" + pdfdoctest.Text(1, 1, 9, marker))}, pdfdoctest.Options{}), pdfdoc.ErrUnreadable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,6 +173,19 @@ func TestRefusals(t *testing.T) {
 				t.Fatalf("error holds file content: %q", err)
 			}
 		})
+	}
+}
+
+// The library used to panic on a Q with no matching q. It now ignores the stray
+// restore (upstream guards the empty graphics-state stack), so the text is read.
+func TestReadStrayRestore(t *testing.T) {
+	content := page("Q\n" + pdfdoctest.Text(1, 1, 9, marker))
+	got, err := pdfdoc.Read(pdfdoctest.Build([][]byte{content}, pdfdoctest.Options{}))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if len(got) != 1 || got[0].S != marker {
+		t.Fatalf("got %+v, want one text %q", got, marker)
 	}
 }
 
