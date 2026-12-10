@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -21,9 +22,9 @@ func Fail(span trace.Span, category string) { span.SetStatus(codes.Error, catego
 
 // HTTPHandler wraps h so that every request but GET /healthz is a server span and a duration
 // measurement. The span is named after the route the mux matched, and carries the request's path,
-// never its query string or any header (otelhttp records neither). A traceparent on an incoming
-// request becomes a link, never the parent: the service is reachable by anyone who can reach the
-// public address.
+// never its query string or any header: otelhttp records no header, and it is given the request
+// without its query, which h still receives. A traceparent on an incoming request becomes a link,
+// never the parent: the service is reachable by anyone who can reach the public address.
 func HTTPHandler(h http.Handler, p *Providers) http.Handler {
 	opts := []otelhttp.Option{
 		otelhttp.WithPropagators(propagation.TraceContext{}),
@@ -42,10 +43,28 @@ func HTTPHandler(h http.Handler, p *Providers) http.Handler {
 	// is known at the start, which an outermost wrapper never has. Set it here, on the span that
 	// otelhttp put in the request's context, once the mux has set the pattern on that request.
 	routed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q, ok := r.Context().Value(queryKey{}).(string); ok {
+			u := *r.URL
+			u.RawQuery = q
+			r.URL = &u
+		}
 		h.ServeHTTP(w, r)
 		if i := strings.IndexByte(r.Pattern, '/'); i >= 0 {
 			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(semconv.SpanHTTPRoute, r.Pattern[i:]))
 		}
 	})
-	return otelhttp.NewHandler(routed, "finstore", opts...)
+	traced := otelhttp.NewHandler(routed, "finstore", opts...)
+	// otelhttp records url.query, which on an OAuth callback carries the code and state.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bare := r.WithContext(context.WithValue(r.Context(), queryKey{}, r.URL.RawQuery))
+		u := *r.URL
+		u.RawQuery = ""
+		bare.URL = &u
+		// net/http removes a multipart form's temporary files through the request it created.
+		defer func() { r.MultipartForm = bare.MultipartForm }()
+		traced.ServeHTTP(w, bare)
+	})
 }
+
+// queryKey carries the query string past otelhttp, which is given the request without it.
+type queryKey struct{}
