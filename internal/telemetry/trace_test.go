@@ -134,6 +134,32 @@ func TestHTTPHandlerLinksAnIncomingTraceContext(t *testing.T) {
 	}
 }
 
+// The query is withheld from otelhttp itself, not only dropped by the exporter's allow-list, and the
+// handler behind the middleware still receives it.
+func TestHTTPHandlerWithholdsTheQueryFromTheSpanOnly(t *testing.T) {
+	var rec tracetest.SpanRecorder
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&rec))
+	var got string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /callback/monzo", func(_ http.ResponseWriter, r *http.Request) { got = r.URL.Query().Get("code") })
+
+	h := HTTPHandler(mux, &Providers{TracerProvider: tp})
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/callback/monzo?code=abc", nil))
+
+	if got != "abc" {
+		t.Errorf("handler received code %q, want abc", got)
+	}
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("%d spans", len(spans))
+	}
+	for _, a := range spans[0].Attributes() {
+		if a.Key == "url.query" {
+			t.Errorf("the span carries url.query")
+		}
+	}
+}
+
 // checkHTTPHandlerSpans is the shared privacy canary check for HTTPHandler server spans. Both
 // TestHTTPHandlerExportsNoQueryHeaderOrCookie and the seeded-fault self-sabotage gate call it so
 // weakening the check fails the gate.
