@@ -15,7 +15,7 @@ golangci_lint_dir := tools_dir + "/golangci-lint-" + golangci_lint_version
 tbls_version := "v1.97.0"
 tbls_dir := tools_dir + "/tbls-" + tbls_version
 # renovate: datasource=go depName=github.com/go-gremlins/gremlins
-gremlins_version := "v0.8.0"
+gremlins_version := "v0.9.0"
 gremlins_dir := tools_dir + "/gremlins-" + gremlins_version
 
 # List available recipes
