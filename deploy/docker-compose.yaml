@@ -5,7 +5,7 @@ name: finstore
 
 services:
   finstore-db:
-    image: postgres:19.0@sha256:063f4a764cad949f953a00cc1495682c3f4cffdf8412b2c9270984041e274027
+    image: postgres:19.0@sha256:20b384dbfbfa8097f8714aac02995252948d22b8592121637f3dac525d031752
     container_name: finstore-db
     restart: unless-stopped
     env_file: ./owner.env # POSTGRES_PASSWORD
