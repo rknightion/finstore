@@ -133,11 +133,18 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	// merchant and counterparty keep reading the row's own fields.
 	check("merchant", p(func(s *store.SummaryParams) { s.GroupBy = store.GroupMerchant }),
 		g(store.NoneKey, "GBP", 1750, 3), g(store.NoneKey, "EUR", 1500, 1), g("Coffee Co", "GBP", 450, 1))
+	// The two days of this range are in two months on the 19th of a month, and months come in key
+	// order.
+	first, second := day(today, -19).Format("2006-01"), day(today, -18).Format("2006-01")
+	months := []store.SummaryGroup{g(first, "GBP", 1750, 3)}
+	if first != second {
+		months = []store.SummaryGroup{g(first, "GBP", 1000, 1), g(second, "GBP", 750, 2)}
+	}
 	check("month, a date range", p(func(s *store.SummaryParams) {
 		s.GroupBy = store.GroupMonth
 		s.From, s.To = at(-19), at(-18)
 		s.Accounts = []string{"cur"}
-	}), g(day(today, -19).Format("2006-01"), "GBP", 1750, 3))
+	}), months...)
 
 	// Bad input.
 	for name, s := range map[string]store.SummaryParams{
