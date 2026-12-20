@@ -56,7 +56,7 @@ commands:
   healthcheck                 exit 0 when the local server is healthy
   version                     print the version
 
-Settings come from FINSTORE_ environment variables; see docs/operations.md.
+Settings come from FINSTORE_ environment variables; see docs/configuration.md.
 `
 
 // exitUsage is returned for a command line that cannot be understood.

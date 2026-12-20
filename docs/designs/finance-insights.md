@@ -40,8 +40,8 @@ Everything derived is computed in SQL views at read time. Only the corrections a
 
 *   **`raw`** is the append-only record of every source payload and operator entry, in one sequence
     (`raw.seq`). **`core`** is a disposable projection of it, rebuilt by `finstore renormalise`, and
-    **`agent`** is a set of read-only views over `core`. See "The data" in
-    [the operator's contract](../operations.md).
+    **`agent`** is a set of read-only views over `core`. See "How the data is stored" in
+    [the operator's documentation](../data-model.md).
 *   **Operator entries** (`raw.operator_entry`, with a `kind` and a JSON `payload`) record facts the
     operator enters by command, such as `account_add`, `account_end`, `accept_gap` and
     `accept_difference`. The ledger normalises each entry into `core` in sequence order, live and on
@@ -57,9 +57,9 @@ Everything derived is computed in SQL views at read time. Only the corrections a
     `local_currency`, `fees`) comes from `detail`.
 *   **Accounts.** `core.account` has a `type`, a `parent_id` (a pot's parent account), a `source_key`
     (for Monzo, the Monzo account id) and a `bank_ref`: sort code and account number, digits only,
-    joined by one space (see [Bank references](../operations.md#bank-references)). A credit card is
+    joined by one space (see [Bank references](../importing-statements.md#bank-references)). A credit card is
     an account of type `credit_card` with no `bank_ref`; a purchase is negative and a repayment
-    positive ([Credit cards](../operations.md#credit-cards)).
+    positive ([Credit cards](../truelayer-cards-and-pending.md#credit-cards)).
 *   **Mandates.** `agent.direct_debits` and `agent.standing_orders` list the mandates the Open
     Banking connections report, each with `disappeared_at` once the bank stops listing it; a
     standing order has `next_date` and `next_amount_minor`.

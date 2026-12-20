@@ -23,7 +23,7 @@ data. A capture session is unrelated to `finstore load-capture`, which loads sav
 
 *   **`raw`** is the append-only record of every source payload and operator entry, in one sequence
     (`raw.seq`). **`core`** is a disposable projection of it, and **`agent`** is a set of read-only
-    views over `core`. See "The data" in [the operator's contract](../operations.md).
+    views over `core`. See "How the data is stored" in [the operator's documentation](../data-model.md).
 *   **`finstore renormalise`** rebuilds `core` from `raw` in sequence order and swaps it in.
     `--verify` compares the rebuilt copy with the live one (`DiffCore`) and swaps nothing. A code
     change that alters derived rows raises `NormaliserRev`, which makes `migrate` require a

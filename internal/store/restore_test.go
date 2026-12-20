@@ -13,7 +13,7 @@ import (
 	"github.com/rknightion/finstore/internal/testpg"
 )
 
-// The documented restore (docs/operations.md, Restore) must restore a dump that grants to roles
+// The documented restore (docs/backups.md, Restore) must restore a dump that grants to roles
 // finstore does not create. These tests run both procedures against a dump that does.
 
 // rawTables are the append-only tables whose row counts tell a complete restore from a partial one.
