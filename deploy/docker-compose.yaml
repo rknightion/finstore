@@ -1,6 +1,6 @@
 # An example deployment: the database, the service, a Tailscale sidecar that is the only way in, and
 # a one-off container for the owner commands. Copy it, set your own paths, and keep the env files at
-# mode 600. docs/operations.md explains the sidecar and the alternative of a sign-in proxy.
+# mode 600. docs/front-door.md explains the sidecar and the alternative of a sign-in proxy.
 name: finstore
 
 services:

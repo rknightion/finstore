@@ -12,6 +12,8 @@ every version of a transaction, and reconciles the stored ledger against bank-re
 
 Status: early. It runs one person's deployment; expect rough edges and breaking changes.
 
+Documentation: <https://m7kni.io/finstore/>.
+
 ## Architecture
 
 ```mermaid
@@ -77,7 +79,7 @@ Non-goals and boundaries:
 
 ## Quick start
 
-[docs/operations.md](docs/operations.md) is the operator guide and [deploy/](deploy/) holds a
+The [documentation](https://m7kni.io/finstore/) is the operator guide and [deploy/](deploy/) holds a
 working Docker Compose example using `ghcr.io/rknightion/finstore:main`, PostgreSQL and a Tailscale
 sidecar. Nothing should be reachable from the public internet - put a Tailscale sidecar or a
 private single-sign-on reverse proxy in front of port `8080`.
@@ -102,34 +104,25 @@ docker exec -i finstore finstore import --account bank-joint --format halifax-pd
 
 ## Querying the data
 
-### Read-only SQL views
-
-Queries go through the `agent` schema: read-only views over accounts, transactions, every version
-of each transaction, balances, cash flows, recurring payments, payees, anomalies, investment
-holdings, pension returns and a coverage view showing reconciliation state and gaps. The
-`finstore_agent` role can read those views and nothing else - not the raw payloads, and not OAuth
-tokens in `secret`.
-
-Every table and view, with its columns, types and comments, is documented in
-[docs/schema/README.md](docs/schema/README.md), generated from the migrations by
-`just schema-docs`.
+Queries go through the `agent` schema: read-only views over accounts, transactions, every version of
+each transaction, balances, cash flows, recurring payments, payees, anomalies, investment holdings,
+pension returns and a coverage view showing reconciliation state and gaps. The `finstore_agent` role
+can read those views and nothing else. See [Querying the data](https://m7kni.io/finstore/querying/)
+and the [schema reference](https://m7kni.io/finstore/schema-reference/), generated from the
+migrations by `just schema-docs` into [docs/schema/](docs/schema/README.md).
 
 ### AI agents over MCP
 
 `finstore serve` exposes a stateless Streamable HTTP MCP endpoint at `/mcp`, backed by the
 read-only `finstore_mcp` role and gated by a Tailscale app capability (`FINSTORE_MCP_APP_CAP`). It
-provides eleven read-only tools covering account coverage, transaction search, spending summaries,
-monthly cash flow, payees, recurring payments, investment portfolios, UK tax-year pension
-summaries, an overall finance profile, schema inspection and bounded read-only SQL.
-
-Connect an MCP client on your tailnet (for example, Claude Code):
+provides eleven read-only tools. Connect an MCP client on your tailnet (for example, Claude Code):
 
 ```sh
 claude mcp add --transport http --scope user finstore https://<finance node MagicDNS name>/mcp
 ```
 
-See [Agent access over MCP](docs/operations.md#agent-access-over-mcp) for tailnet policy grants,
-tool contracts and security boundaries.
+See [MCP server](https://m7kni.io/finstore/mcp/) for tailnet policy grants and security boundaries,
+and [The MCP tools](https://m7kni.io/finstore/mcp-tools/) for the tool contracts.
 
 ## Development
 
