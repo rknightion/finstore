@@ -24,8 +24,6 @@ and these points differ from the first proposal:
 *   An `irregular` series has its own status rule.
 *   With `include_pending`, `cash_flow` adds pending rows to every month in the range, not only the
     current one.
-*   `finance_profile` counts an Open Banking transfer with a per-transaction override as still
-    unclassified.
 
 The [Detailed Implementation Plan](#detailed-implementation-plan) is the plan as written and has
 not been updated. "How finstore works today" and the Problem Statement describe the state before

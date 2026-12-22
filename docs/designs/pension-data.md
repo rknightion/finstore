@@ -1,17 +1,40 @@
 # Pension and investment data in finstore
 
 *   **Author:** finstore maintainers
-*   **Status:** Proposed
+*   **Status:** Implemented
 *   **Date:** 2026-11-23
 
 --------------------------------------------------------------------------------
+
+## What was built
+
+The design is built. The operator's pages are [Importing pension and investment files](../investment-accounts.md),
+[Capturing pension and investment data](../capturing-investment-data.md) and
+[The MCP tools](../mcp-tools.md), and the comment on each view in `internal/store/agent_views.sql` holds
+its exact rules. Where this text and the code differ, the code is right. The body has been brought in
+line with the code, and these points differ from the first proposal:
+
+*   A third provider, Freetrade, was added with one format, `freetrade-activity-csv`, and one product,
+    a SIPP. Its files name no account number, so its child slug has no last four digits.
+*   Freetrade brought two event types, `income` and `corporate_action`, and a third check,
+    `closing_cash`. A buy printed in euros keeps its euro amount, and its cash is derived in sterling.
+*   `pension_summary` has no column for `income` or `corporate_action` in `tax_years`.
+*   The Aviva script reads one page at a time, and a second call combines the three parts.
+*   `account accept-gap` refuses investment accounts, as `account accept-difference` does.
+*   The operator's documentation is the pages above and [Telemetry](../telemetry.md), not one
+    operations page.
+*   The work raised `NormaliserRev` to 6. Later changes have raised it again.
+
+The [Detailed Implementation Plan](#detailed-implementation-plan) is the plan as written and has
+not been updated. "How finstore works today" and the Problem Statement describe the state before
+the work. The live checks in the Verification Plan are not recorded here.
 
 ## Overview
 
 finstore stores bank data: transactions, balances and mandates, each checked against what the bank
 reports. It has no model for an account that holds units of an investment. This design adds one,
-with import formats for two UK pension products that have no API: Fidelity Personal Investing SIPP
-and Aviva workplace pension.
+with import formats for UK pension providers that have no API: Fidelity Personal Investing SIPP,
+Aviva workplace pension and, added later, Freetrade SIPP.
 
 An operator refreshes the data every month or two. A **capture session** (a browser-automation
 agent, run while the operator is present and signed in to the provider's site) downloads the
@@ -166,7 +189,7 @@ files and is not a provider guarantee:
 A new account type, `platform`, groups the accounts held at one provider. It is created once:
 
 ```sh
-finstore account add --slug <slug> --type platform --provider <fidelity|aviva> \
+finstore account add --slug <slug> --type platform --provider <fidelity|aviva|freetrade> \
   --currency GBP --name "<name>" --expects-imports
 ```
 
@@ -186,6 +209,7 @@ and `expects_imports` is the platform's. Its type and slug come from the product
 | Fidelity Investment ISA | `isa` | `<platform>-isa-<last four>` |
 | Fidelity Cash Management Account | `investment_cash` | `<platform>-cash-<last four>` |
 | Aviva pension plan | `pension` | `<platform>-pension-<last four>` |
+| Freetrade SIPP | `pension` | `<platform>-sipp` |
 
 An unknown product rejects the file. A slug that collides with another account rejects it as
 `child_key_shared`. A provider account already held under a different platform rejects it as
@@ -208,7 +232,7 @@ but are left out of the `agent` views and of replay, and its verdict comes from 
 | `fidelity-trade-note-pdf` | fidelity | PDF | `trade_note` | Trade notes |
 | `aviva-capture-json` | aviva | JSON | `capture` | Holdings, valuations, contributions |
 | `aviva-annual-pdf` | aviva | PDF | `statement` | Statement, transfers out |
-| `freetrade-activity-csv` | freetrade | CSV | `ledger` | Events (added later: see `docs/operations.md`, Freetrade activity statements) |
+| `freetrade-activity-csv` | freetrade | CSV | `ledger` | Events (added later: see [Freetrade activity statements](../investment-accounts.md#freetrade-activity-statements)) |
 
 ### Data model
 
@@ -346,11 +370,13 @@ settle_date` at either end. An account with no stored statement has no return, w
 | Contributions equal the printed total | Parser | Not applicable | Capture |
 | Printed statement arithmetic | Parser | Annual statement, trade note | Annual statement |
 | Dated payments out equal paid out | Parser | Not applicable | Annual statement |
+| Employer payments equal paid in | Parser | Not applicable | Annual statement |
 | Units and cash replay | Ledger (`holdings_replay`) | Yes | Not applicable: no unit or cash ledger |
 | Contributions against statements, statement continuity | Ledger (`statement_flows`) | Not applicable | Yes |
 
 A parser check that fails rejects the file (exit 2, no rows). The ledger checks are the only source of
-`mismatch`.
+`mismatch`. The table covers Fidelity and Aviva. Freetrade's parser checks and its ledger check are in
+[Freetrade activity statements](../investment-accounts.md#freetrade-activity-statements).
 
 *   **Value.** Units times price equals value, within what rounding of the printed units and price
     allows, plus half a penny. A non-GBP holding is not checked.
@@ -388,6 +414,11 @@ opening equals the previous statement's closing when the two periods abut. The a
 through its newest winning statement, and `not_checked` before it has one. A capture newer than that
 statement passes only its own parser checks.
 
+**`closing_cash`** applies to Freetrade accounts, whose export states no balance and does not record
+every unit change, so units are never compared. An account is `not_checked` until it is ended. Ending it
+states that the closed account holds no cash, so the `cash_minor` of its events up to that day must sum
+to zero.
+
 `core.reconciliation` holds the account's verdict, with `last_diff_minor` as the cash difference.
 `holding_check` stores the per-instrument result of the last check, and `agent.holdings` shows expected
 units and the difference only for that checked snapshot.
@@ -403,12 +434,13 @@ For investment child accounts only, the `import due` gap uses the newest `valuat
 A new `finstore.import.due` gauge, for investment child accounts only, with `account` set to the
 account slug, is 1 while an account has that gap, so the alert and the displayed gap share one rule.
 `finstore.import.last.time` is unchanged: it reads statement dates, which these accounts do not have,
-so its 35-day alert does not fire for them. `docs/operations.md` adds an alert on the new gauge.
+so its 35-day alert does not fire for them. [Telemetry](../telemetry.md) covers the alert on the new
+gauge.
 
 ### The capture routine
 
-Implementation task 7 adds the routine to `docs/operations.md`, with the page allow-list in the
-implementation plan and these boundaries:
+The routine, with its page allow-list and stop conditions, is in
+[Capturing pension and investment data](../capturing-investment-data.md). Its boundaries are:
 
 *   The capture session may open only the listed pages, set the listed report filters and use the
     listed export and download controls. It must not use any other control, including any that deals,
@@ -544,7 +576,7 @@ and `pdftext` stays strict.
 
 ## Future Improvements
 
-*   **Prior-provider history**: an importer for a provider that transferred holdings in, linked to
+*   **Prior-provider history**: link an earlier provider's rows (the Freetrade reader imports one) to
     the destination's `transfer_in` rows, for a full contribution and cost history.
 *   **Instrument aliases and accepted differences**: operator entries for a ticker rename or a
     permanent difference, added when the first real case appears.
