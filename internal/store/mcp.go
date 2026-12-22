@@ -2173,7 +2173,7 @@ const profileSQL = `
 	),
 	counts AS (
 	  SELECT (SELECT count(*) FROM cf c WHERE c.status = 'settled' AND c.txn_category = 'TRANSFER'
-	            AND c.flow_reason NOT IN ('pot', 'flex', 'own_account', 'paired', 'rule'))::bigint AS ob_transfers,
+	            AND c.flow_reason NOT IN ('pot', 'flex', 'own_account', 'paired', 'txn_rule', 'rule'))::bigint AS ob_transfers,
 	         (SELECT count(*) FROM cf c JOIN agent.accounts a ON a.slug = c.account_slug
 	          WHERE a.type = 'credit_card' AND c.status = 'settled' AND c.amount_minor > 0
 	            AND c.flow_reason = 'card_credit')::bigint AS card_credits,
