@@ -869,6 +869,16 @@ func TestFinanceProfileTool(t *testing.T) {
 	}
 	_, _, err = e.r.FinanceProfile(ctx, store.FinanceProfileParams{Limit: 1001})
 	invalid(t, "limit", err)
+
+	// A class the operator set on one transaction classifies it, so it is no longer to correct.
+	e.txnClass("lone_ob", "own_external", false, 900)
+	set, _, err := e.r.FinanceProfile(ctx, store.FinanceProfileParams{})
+	if err != nil {
+		t.Fatalf("FinanceProfile after a txn class: %v", err)
+	}
+	if set.ToCorrect.UnclassifiedOBTransfers != 0 {
+		t.Errorf("unclassified_ob_transfers after a txn class = %d, want 0", set.ToCorrect.UnclassifiedOBTransfers)
+	}
 }
 
 func TestFinanceProfileWithNoData(t *testing.T) {
