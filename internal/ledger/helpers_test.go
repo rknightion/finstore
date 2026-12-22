@@ -297,15 +297,8 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	ownerURL := testpg.UserURL(t, super, store.RoleOwner)
-	if err := store.Migrate(ctx, ownerURL, ledger.NormaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
 	e := &env{t: t, super: super, logs: &bytes.Buffer{},
 		clock: time.Date(2030, time.March, 1, 9, 0, 0, 0, time.UTC)}
 	e.app = openStore(t, testpg.UserURL(t, super, store.RoleApp))

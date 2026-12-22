@@ -46,16 +46,7 @@ type viewEnv struct {
 func newViewEnv(t *testing.T) *viewEnv {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	if err := store.EnableMCPLogin(ctx, super, "mcp-secret"); err != nil {
-		t.Fatalf("EnableMCPLogin: %v", err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), ledger.NormaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	reader, err := store.OpenReader(ctx, testpg.UserURL(t, super, store.RoleMCP))
 	if err != nil {
 		t.Fatalf("OpenReader: %v", err)

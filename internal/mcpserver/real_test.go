@@ -36,16 +36,7 @@ func newRealCluster(t *testing.T) realCluster {
 func newRealClusterAt(t *testing.T, rev int) realCluster {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	if err := store.EnableMCPLogin(ctx, super, "mcp-secret"); err != nil {
-		t.Fatalf("EnableMCPLogin: %v", err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), rev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, rev)
 	app, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatal(err)

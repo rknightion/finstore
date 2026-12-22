@@ -167,7 +167,7 @@ func TestQueryInsideASpanIsAClientChildWithPlaceholdersAndNoParameters(t *testin
 	if !strings.Contains(q.Attrs[semconv.SpanDBQueryText], "$1") {
 		t.Errorf("db.query.text = %q, want placeholders", q.Attrs[semconv.SpanDBQueryText])
 	}
-	if q.Attrs[semconv.SpanDBSystemName] != "postgresql" || q.Attrs[semconv.SpanDBNamespace] != testpg.Database {
+	if q.Attrs[semconv.SpanDBSystemName] != "postgresql" || q.Attrs[semconv.SpanDBNamespace] != testpg.DatabaseName(t, c.app) {
 		t.Errorf("attributes = %v", q.Attrs)
 	}
 	if _, ok := q.Attrs["pgx.query.parameters"]; ok {

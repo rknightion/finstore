@@ -21,6 +21,7 @@ import (
 	"github.com/rknightion/finstore/internal/config"
 	"github.com/rknightion/finstore/internal/consent"
 	"github.com/rknightion/finstore/internal/importer/importertest"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzo"
 	"github.com/rknightion/finstore/internal/monzotest"
 	"github.com/rknightion/finstore/internal/scheduler"
@@ -186,7 +187,7 @@ var logIDs = regexp.MustCompile(`"(?:trace_id|span_id)":"[0-9a-f]+"|"time":"\d{4
 // attached to the accounts Monzo's own API created, a cancelled standing order disappearing, and a
 // statement account ended where Lloyds takes over, whose overlapping rows show once.
 func TestTrueLayerEndToEnd(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	now := time.Now()
 
 	mfake := monzotest.New(monzotest.WithClock(time.Now))
@@ -253,12 +254,6 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 			},
 		},
 		tl: tfake, workers: map[string]*truelayer.Worker{},
-	}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap exit %d: %s", code, w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate exit %d: %s", code, w.stderr.String())
 	}
 
 	// The statement-fed account Lloyds replaces: a statement running past the day Lloyds' history
@@ -611,18 +606,12 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 // TrueLayer configured it schedules each connection's syncs at 06:20 and 18:20 and offers its
 // routes; with neither TrueLayer setting it runs as before, Monzo only.
 func TestServeWiresTrueLayerOnlyWhenConfigured(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	full := tlEnv(t, super, "https://api.example.test", "https://auth.truelayer.example.test")
 	monzoOnly := full
 	monzoOnly.TrueLayerClientID, monzoOnly.TrueLayerClientSecret = "", ""
 	w := &world{t: t, super: super, cfg: full, fake: monzotest.New(monzotest.WithClock(time.Now)), stderr: &syncBuffer{},
 		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
-	}
 
 	run := func(cfg config.Config) (jobs []string, page string, connect, callback int) {
 		t.Helper()

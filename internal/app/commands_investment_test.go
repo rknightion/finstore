@@ -55,7 +55,7 @@ func newInvestmentRig(t *testing.T) *investmentRig {
 	}
 	t.Cleanup(func() { investmentFormats = saved })
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -68,11 +68,6 @@ func newInvestmentRig(t *testing.T) *investmentRig {
 		t.Fatal(err)
 	}
 	r := &investmentRig{t: t, cfg: cfg}
-	for _, fn := range []func(context.Context, Env) int{Bootstrap, Migrate} {
-		if code, out := r.run("", fn); code != ExitOK {
-			t.Fatalf("setup exit %d: %s", code, out)
-		}
-	}
 	r.st, err = store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)

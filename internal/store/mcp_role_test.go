@@ -15,14 +15,10 @@ import (
 	"github.com/rknightion/finstore/internal/testpg"
 )
 
-// mcpURL turns the finstore_mcp login on (as bootstrap does with FINSTORE_MCP_PASSWORD) and returns
-// a URL that connects as it. The test cluster trusts every local connection, so the URL carries no
-// password.
+// mcpURL returns a URL that connects as finstore_mcp, whose login every cluster has on. The test
+// server trusts every local connection, so the URL carries no password.
 func (c cluster) mcpURL(t *testing.T) string {
 	t.Helper()
-	if err := store.EnableMCPLogin(context.Background(), c.super, "mcp-secret"); err != nil {
-		t.Fatalf("EnableMCPLogin: %v", err)
-	}
 	return testpg.UserURL(t, c.super, store.RoleMCP)
 }
 
@@ -316,7 +312,7 @@ func TestMCPRoleCannotCreateTempTablesInAReadWriteSession(t *testing.T) {
 // reports that to the caller as counts (never the names or values the login chose) and resets them
 // as it always did; a clean role reports nothing.
 func TestBootstrapReportsWhatTheMCPRoleChangedForItself(t *testing.T) {
-	c := newCluster(t)
+	c := newPrivateCluster(t)
 	ctx := context.Background()
 	var reports []store.MCPDrift
 	bootstrap := func() {

@@ -25,13 +25,7 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 func setup(t *testing.T) (store.DBTX, *consent.Manager, *clock) {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), normaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, normaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
