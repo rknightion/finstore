@@ -11,6 +11,7 @@ import (
 	"github.com/rknightion/finstore/internal/importer/importertest"
 	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
+	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
 // Three consecutive made-up months as manual-csv. A manual-csv statement covers its first to its
@@ -205,9 +206,10 @@ func TestStatementForAnotherBankAccountIsRejectedLiveAndOnReplay(t *testing.T) {
 		t.Fatalf("a rejected statement changed bank_ref to %s", *a.BankRef)
 	}
 	logged := e.logs.String()
-	if !strings.Contains(logged, "account_mismatch") || strings.Contains(logged, "87654321") || strings.Contains(logged, "12345678") {
+	if !strings.Contains(logged, "account_mismatch") {
 		t.Fatalf("rejection log: %s", logged)
 	}
+	telemetrytest.AssertNoCanaryLeaks(t, telemetrytest.CheckLogOutput(logged, []string{"87654321", "12345678"}))
 
 	if diffs := e.renormalise(true); len(diffs) != 0 {
 		t.Fatalf("rebuild differs: %+v", diffs)

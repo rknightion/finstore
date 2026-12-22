@@ -3,12 +3,14 @@ package ledger_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
+	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
 // cardAccounts stores a card list response of the Lloyds source naming the cards as accounts.
@@ -169,13 +171,30 @@ func TestCardCheckFailsWhenATransactionSignIsFlipped(t *testing.T) {
 // cardWarningProblems says what is wrong with a log that must hold one missing card warning, of
 // the source and a count of 1, and no card detail anywhere.
 func cardWarningProblems(logged string) []string {
+	const msg = "card accounts not in the newest card list"
 	var problems []string
-	if n := strings.Count(logged, "card accounts not in the newest card list"); n != 1 {
-		problems = append(problems, fmt.Sprintf("%d warnings", n))
+	for _, f := range telemetrytest.CheckLogOutput(logged, []string{"lloyds-card", "5678"}) {
+		problems = append(problems, f.String())
 	}
-	if !strings.Contains(logged, `"count":1`) || !strings.Contains(logged, `"source":"`+lloydsSource+`"`) ||
-		!strings.Contains(logged, `"level":"WARN"`) || strings.Contains(logged, "lloyds-card") || strings.Contains(logged, "5678") {
-		problems = append(problems, "wrong fields or card detail")
+	warnings := 0
+	for _, line := range strings.Split(strings.TrimSpace(logged), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			problems = append(problems, fmt.Sprintf("line %q: %v", line, err))
+			continue
+		}
+		if rec["msg"] != msg {
+			continue
+		}
+		warnings++
+		delete(rec, "time")
+		want := map[string]any{"level": "WARN", "msg": msg, "source": lloydsSource, "count": float64(1)}
+		if !maps.Equal(rec, want) {
+			problems = append(problems, fmt.Sprintf("fields %v, want %v", rec, want))
+		}
+	}
+	if warnings != 1 {
+		problems = append(problems, fmt.Sprintf("%d warnings", warnings))
 	}
 	return problems
 }
