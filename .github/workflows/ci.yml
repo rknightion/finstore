@@ -24,10 +24,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # This job runs the tests, so it owns the Go build cache and is the only one that saves it, at
+      # most once a day on main. Pull requests restore it. The action adds -count=1 to GOFLAGS, and
+      # -mod=readonly while GOFLAGS is unset.
+      - uses: rknightion/.github/.github/actions/setup-go@10c13a8cd215620006fdf5f9ce2cdc4a78fb5334 # v1.61.0
         with:
-          go-version-file: go.mod
-          cache: true
+          scope: test
+          save: 'true'
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: "1.60.0"
@@ -54,6 +57,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The publisher dates the sandbox hostname to expire its cached RUN steps each UTC day. The same
+      # value is needed here, or this build would miss those layers.
+      - name: Date the cache key of the RUN steps
+        run: echo "RUN_CACHE_DAY=buildkit-$(date -u +%F)" >> "$GITHUB_ENV"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -66,6 +73,7 @@ jobs:
             VERSION=ci-${{ github.sha }}
             COMMIT=${{ github.sha }}
             BUILD_DATE=${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
+            BUILDKIT_SANDBOX_HOSTNAME=${{ env.RUN_CACHE_DAY }}
 
   # The lines a pull request adds carry no identifier, email address, public address or credential
   # shape. The reusable fails on any event but pull_request. Check run: `privacy-sweep / Privacy sweep`.
