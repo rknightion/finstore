@@ -359,6 +359,26 @@ func TestCheckLogOutputCatchesEverySeededSurface(t *testing.T) {
 	}
 }
 
+// A timestamp's nanoseconds are digits that can spell an account number by chance. Only a "time"
+// that is a timestamp is left out of the check.
+func TestCheckLogOutputIgnoresTheTimestampOnly(t *testing.T) {
+	canaries := []string{"84920173"}
+	clean := `{"time":"2026-12-22T20:23:00.384920173Z","level":"INFO","msg":"sync","count":1}` + "\n"
+	if got := CheckLogOutput(clean, canaries); len(got) != 0 {
+		t.Errorf("clean log produced findings: %v", got)
+	}
+	for _, raw := range []string{
+		`{"time":"acc 84920173","level":"INFO","msg":"sync"}`,
+		`{"time":84920173,"level":"INFO","msg":"sync"}`,
+		`{"level":"INFO","msg":"sync","req":{"time":"2026-12-22T20:23:00.384920173Z"}}`,
+		`{"time":"acc 84920173","time":"2026-12-22T20:23:00Z","level":"INFO","msg":"sync"}`,
+	} {
+		if got := CheckLogOutput(raw, canaries); !hasFindingContaining(got, "log.attr", "84920173") {
+			t.Errorf("%s: findings %v, want the canary caught", raw, got)
+		}
+	}
+}
+
 func TestCheckMetricsCatchesSeededLeaksAndEmptyMetrics(t *testing.T) {
 	const (
 		accountNo = "84920173"

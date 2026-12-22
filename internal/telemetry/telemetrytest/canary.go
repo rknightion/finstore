@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -321,6 +322,14 @@ func scanJSONObject(dec *json.Decoder, findings *[]CanaryFinding, path string, c
 					want = 16
 				}
 				if isHexLen(s, want) {
+					continue
+				}
+			}
+		}
+		// Likewise the line's own timestamp, whose nanoseconds can spell a numeric canary.
+		if path == "" && k == semconv.LogTime {
+			if s, ok := vtok.(string); ok {
+				if _, err := time.Parse(time.RFC3339Nano, s); err == nil {
 					continue
 				}
 			}
