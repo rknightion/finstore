@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,41 @@ func TestCardCheckFailsWhenATransactionSignIsFlipped(t *testing.T) {
 	}
 }
 
+// cardWarningProblems says what is wrong with a log that must hold one missing card warning, of
+// the source and a count of 1, and no card detail anywhere.
+func cardWarningProblems(logged string) []string {
+	var problems []string
+	if n := strings.Count(logged, "card accounts not in the newest card list"); n != 1 {
+		problems = append(problems, fmt.Sprintf("%d warnings", n))
+	}
+	if !strings.Contains(logged, `"count":1`) || !strings.Contains(logged, `"source":"`+lloydsSource+`"`) ||
+		!strings.Contains(logged, `"level":"WARN"`) || strings.Contains(logged, "lloyds-card") || strings.Contains(logged, "5678") {
+		problems = append(problems, "wrong fields or card detail")
+	}
+	return problems
+}
+
+// A log line's timestamp has nine digits of nanoseconds, which can spell a card's last four digits.
+// The time below is the one that failed a hosted run.
+func TestCardWarningCheckReadsFieldsNotTheTimestamp(t *testing.T) {
+	t.Parallel()
+	line := `{"time":"2026-12-22T20:23:00.389256784Z","level":"WARN","msg":"card accounts not in the newest card list",` +
+		`"source":"` + lloydsSource + `","count":1}` + "\n"
+	if problems := cardWarningProblems(line); len(problems) != 0 {
+		t.Errorf("a clean warning: %v", problems)
+	}
+	for name, leak := range map[string]string{
+		"a slug in a field":      strings.Replace(line, `"count":1`, `"count":1,"account":"lloyds-card-5678"`, 1),
+		"digits as a number":     strings.Replace(line, `"count":1`, `"count":1,"last_four":5678`, 1),
+		"digits in another line": line + `{"time":"2030-01-01T00:00:00Z","level":"INFO","msg":"card 5678"}` + "\n",
+		"digits in a bad time":   line + `{"time":"card:5678","level":"INFO","msg":"x"}` + "\n",
+	} {
+		if len(cardWarningProblems(leak)) == 0 {
+			t.Errorf("%s was not caught", name)
+		}
+	}
+}
+
 // The applier compares a card list with the source's card accounts that have not ended: each one
 // missing gets one warning with the source and a count, and the count is in the stats. A card that ended is not
 // missing, and a source whose newest list is complete reports 0.
@@ -189,13 +225,8 @@ func TestCardListWarnsOfHeldCardsThatWentMissing(t *testing.T) {
 	if got := stats.CardsUnlisted[lloydsSource]; got != 1 {
 		t.Fatalf("CardsUnlisted = %v, want 1 for the source", stats.CardsUnlisted)
 	}
-	logged := e.logs.String()
-	if n := strings.Count(logged, "card accounts not in the newest card list"); n != 1 {
-		t.Fatalf("%d warnings: %s", n, logged)
-	}
-	if !strings.Contains(logged, `"count":1`) || !strings.Contains(logged, `"source":"`+lloydsSource+`"`) ||
-		!strings.Contains(logged, `"level":"WARN"`) || strings.Contains(logged, "lloyds-card") || strings.Contains(logged, "5678") {
-		t.Errorf("warning is not the source and a count only: %s", logged)
+	if problems := cardWarningProblems(e.logs.String()); len(problems) != 0 {
+		t.Errorf("warning is not the source and a count only: %v: %s", problems, e.logs)
 	}
 	// An empty list: every card that has not ended is missing.
 	e.respondAs(e.fetchAs(lloydsSource, 3, "", nil), lloydsSource, "/cards", 200,
