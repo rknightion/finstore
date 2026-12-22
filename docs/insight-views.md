@@ -19,12 +19,12 @@ pence, and every view carries a comment with its exact rules. The MCP tools `spe
 | `agent.cash_flows` | Transaction that is not declined | The ledger row with its payee, its account scope and one flow class (below). Pending rows are included, so a reader decides about them. Everything else reads this view |
 | `agent.payees` | Payee and currency | Settled totals (lifetime and last 12 months), the key list, name variants, effective class and category, and the count of recurring series |
 | `agent.payee_years` | Payee, currency and calendar year | Money out and in, and the count, over every class |
-| `agent.payee_rule_status` | Operator rule row | How many transactions the rule matches today. `problem` is `no_match` (it names nothing that exists, an orphaned rule) or `merge_loop` |
+| `agent.payee_rule_status` | Operator rule row | Whether the rule still matches, and when it last did. `problem` is `no_match` (it names nothing that exists, an orphaned rule) or `merge_loop` |
 | `agent.recurring_payments` | Recurring series | Declared series (direct debit, standing order, provider subscription) and inferred ones, with cadence, typical amount, annual cost, next expected date, `status`, price changes and `confidence`. See the view comment for the grouping rules |
 | `agent.upcoming_payments` | Payment expected in the next 45 days | Standing orders on their own dates, then recurring series at the dates their cadence gives |
 | `agent.monthly_flows` | Month, scope, currency and status | Income, salary, refunds, borrowing, spending, debt repayment and the other classes, as plain sums. Settled and pending rows are kept apart (filter `status = 'settled'` for settled figures). `savings_rate` is derived from them |
 | `agent.category_months` | Month, scope, currency and category | Settled spending only, by the effective category (the payee's setting, else the transaction's own) |
-| `agent.anomalies` | Flag on a settled transaction | `unusual_amount`, `possible_duplicate` and `new_large_payee`, with the figure each was compared with |
+| `agent.anomalies` | Flag on a settled transaction | `unusual_amount`, `possible_duplicate`, `new_large_payee` and `foreign_fee`, with the figure compared against where there is one |
 
 ## Flow classes
 
@@ -65,7 +65,7 @@ entry on the same thing wins. They apply to the whole history at once, not from 
 entered, because the views read the rules at query time. They survive `renormalise`, which
 replays the entries from `raw`. `finstore payee clear` removes a rule by writing a clearing entry.
 After a correction, `finstore payee show --key K` prints the payee's state, and
-`agent.payee_rule_status` lists every rule with its match count: a rule with `problem` `no_match`
+`agent.payee_rule_status` lists every rule with whether it still matches: a rule with `problem` `no_match`
 is orphaned, for example because its key's transactions were merged under another name, and can be
 cleared. Run the commands while the service runs: they take the writer lock in turn.
 

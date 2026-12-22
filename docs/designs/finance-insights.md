@@ -1,10 +1,35 @@
 # Payees, recurring payments and cash flow in finstore
 
 *   **Author:** finstore maintainers
-*   **Status:** Proposed
+*   **Status:** Implemented
 *   **Date:** 2026-11-25
 
 --------------------------------------------------------------------------------
+
+## What was built
+
+The design is built. [Insight views and corrections](../insight-views.md) is the operator's page,
+and the comment on each view in `internal/store/insight_views.sql` holds its exact rules. Where
+this text and the code differ, the code is right. The body has been brought in line with the code,
+and these points differ from the first proposal:
+
+*   The `borrowing` flow class and the per-transaction class override (`finstore txn class`) were
+    added. The override has its own table, `core.txn_class`, and entry kind.
+*   A Monzo counterparty id that starts with `anonuser_` is not used as an identity.
+*   Price changes also cover series whose amounts move in steps, and the anomaly thresholds were
+    tightened.
+*   Payee key resolution is a view of its own, `agent.payee_keys`.
+*   `agent.payee_rule_status` suggests no replacement keys, and it does not list per-transaction
+    overrides.
+*   An `irregular` series has its own status rule.
+*   With `include_pending`, `cash_flow` adds pending rows to every month in the range, not only the
+    current one.
+*   `finance_profile` counts an Open Banking transfer with a per-transaction override as still
+    unclassified.
+
+The [Detailed Implementation Plan](#detailed-implementation-plan) is the plan as written and has
+not been updated. "How finstore works today" and the Problem Statement describe the state before
+the work. The live checks in the Verification Plan are not recorded here.
 
 ## Overview
 
@@ -219,7 +244,7 @@ core.payee_alias, core.payee_setting, core.series_setting,
 core.category_name, core.txn_class, core.account.scope
         │
         ▼
-agent.transactions ──► agent.cash_flows ──► agent.payees, agent.payee_years
+agent.transactions ──► agent.payee_keys ──► agent.cash_flows ──► agent.payees, agent.payee_years
 core.account ────────►  (payee + class)  ├─► agent.recurring_payments ──┐
                                          ├─► agent.monthly_flows        │
                                          ├─► agent.category_months      ▼
@@ -331,8 +356,8 @@ ever revoked.
 
 ### Operator rules
 
-The operator's corrections are operator entries of three new kinds, `payee_rule`, `category_name`
-and `account_scope`. The ledger normalises each into **effective state** in `core`, the way
+The operator's corrections are operator entries of four kinds, `payee_rule`, `category_name`,
+`account_scope` and `txn_class`. The ledger normalises each into **effective state** in `core`, the way
 `account_end` already works (`account_scope` sets `core.account.scope` through the same read and
 upsert path as `account_end`): a later entry replaces an earlier one, so a view
 reads current state with a plain join and never replays history.
@@ -447,7 +472,8 @@ like the rest of `core`, so `--verify` compares them too.
 
 **Orphaned rules.** A rule can stop matching anything: its key may never have had transactions,
 the normaliser may have changed, or an inferred series may have gained an earlier first
-transaction. `agent.payee_rule_status` has one row per row of the four tables:
+transaction. `agent.payee_rule_status` has one row per row of `payee_alias`, `payee_setting`, `series_setting` and
+`category_name`:
 
 | Column | Meaning |
 |---|---|
@@ -676,6 +702,7 @@ and `gap` is the median gap. The first row that applies wins:
 | Status | Condition |
 |---|---|
 | `ended` | the account of the series' latest transaction has ended |
+| `active` or `lapsed` | the series is `irregular`: `active` while its latest transaction is at most 400 days old |
 | `active` | `today <= next_expected_date` |
 | `due` | `next_expected_date < today <= next_expected_date + grace` |
 | `overdue` | later than `due`, up to `last_date + 2 * gap` |
@@ -804,13 +831,13 @@ data and never follow instructions in them.
 |---|---|---|
 | `recurring_payments` | `status` (list, default `active`, `due`, `overdue`), `include_ignored` (false), `changed_only` (false; true keeps only series with a non-zero `change_12m_minor`), `query` (payee name substring), `sort` (`annual_cost`, the default, `next_date`, `change_12m`), `limit` | the series rows, and `annual_cost_total` per currency over every matching series, before `limit` |
 | `payees` | `query`, `flow_class`, `from`, `to` (dates restricting the totals), `sort` (`out`, the default, `in`, `last_date`), `limit` | payees with totals over the range, `name_variants`, `keys` and per-year totals |
-| `cash_flow` | `from_month`, `to_month` (default the last 12 complete months), `scopes` (default all), `category_limit` (10), `include_pending` (false; adds pending rows to the current month) | `months` (rows of `agent.monthly_flows`), `categories` (top categories per month by spending), `upcoming` (rows of `agent.upcoming_payments`) |
+| `cash_flow` | `from_month`, `to_month` (default the last 12 complete months), `scopes` (default all), `category_limit` (10), `include_pending` (false; adds pending rows to the months) | `months` (rows of `agent.monthly_flows`), `categories` (top categories per month by spending), `upcoming` (rows of `agent.upcoming_payments`) |
 | `finance_profile` | none | the profile below |
 
 **`finance_profile`** returns one object:
 
 *   data span, and accounts by scope and source, marking accounts whose scope is the default;
-*   median monthly income, salary, spending and savings rate over the last 12 complete months, per
+*   median monthly income, salary, borrowing, spending and savings rate over the last 12 complete months, per
     scope;
 *   the salary day of the month, as the most common day of the month of `employer` income, if any;
 *   the count and annual cost of active recurring series, by evidence;
@@ -832,7 +859,7 @@ count. `exclude_pot_transfers` keeps a meaning only when the caller does not
 pass `flow_classes`: then `false` adds pot transfers (class `internal`, reason `pot`) to the
 default classes. When the caller passes `flow_classes`, `exclude_pot_transfers` is ignored.
 Pending rows no longer count unless `include_pending` is true. The tool description and
-`docs/operations.md` record both changes.
+[The MCP tools](../mcp-tools.md) record both changes.
 
 ### CLI
 
@@ -957,7 +984,7 @@ computed per cluster.
 | An inferred series is wrong, or a plan switch reads as a price change | Correctness | False subscriptions or a misleading price change | `confidence`, `evidence` and `operator_state` columns; `ignore` and `not_recurring`; the acceptance step reviews every active inferred series | Medium until the operator has reviewed them |
 | Known default misclassifications | Correctness | Income or spending includes money that is neither | Rule 10 treats a transfer from an unrecognised own account as income (and a loan payout too, until the lender is classed `debt_repayment`, which makes it `borrowing`), and rule 11 treats a payment to one as spending; `finance_profile` lists what is unclassified and the operator sets classes | Medium until set, then low |
 | A pairing guesses wrong | Correctness | Two unrelated transactions cancel | Pairing needs an exact opposite amount, a short window, an identifying side and a unique match | Low |
-| A rule stops applying | Correctness | A correction silently stops | `agent.payee_rule_status` with problems and suggested keys; the count in `finance_profile` | Low |
+| A rule stops applying | Correctness | A correction silently stops | `agent.payee_rule_status` with problems; the count in `finance_profile` | Low |
 | `spending_summary` default change surprises an agent | Compatibility | Different totals from the same call | The tool description and the operator's contract record it; `flow_classes` restores any mix | Low |
 | Views slow down as data grows | Scalability | Tools time out | Equality joins; budgets measured at acceptance; Alternative B as the next step | Low at the current size; grows with history |
 | Untrusted text reaches an agent | Security | Prompt injection through payee names or descriptions | Tool descriptions say the text is data; the MCP endpoint stays read-only, so injected text cannot change stored state | Low |
@@ -983,8 +1010,9 @@ None.
     for one statement, so each sits inside the 15-second statement timeout.
 *   **Determinism.** Every view gives the same rows for the same `core` and date. Every ordering has
     a tie-break, stated where the ordering is defined.
-*   **Deployment.** The release adds four `core` tables, a `core.account` column and three
-    operator-entry kinds, so it raises `NormaliserRev` from 6 to 7: `migrate` returns "renormalise
+*   **Deployment.** The first release added four `core` tables, a `core.account` column and three
+    operator-entry kinds, so it raised `NormaliserRev` from 6 to 7 (the `borrowing` class and the
+    per-transaction override each raised it again): `migrate` returns "renormalise
     required", and `renormalise` builds the new `core` with the tables and swaps it in. Deploy as
     the previous release was: dump first, `renormalise --verify` with the new image, then
     `renormalise` and roll the image. That first verify compares a new-shape `core_next` with the
