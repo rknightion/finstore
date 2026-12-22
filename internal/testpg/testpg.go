@@ -1,4 +1,5 @@
-// Package testpg supplies an isolated native PostgreSQL cluster for tests.
+// Package testpg supplies native PostgreSQL databases for tests: a clone of a migrated template on
+// a server the test binary shares (Migrated), or a private server for the tests that need one (Start).
 // Missing binaries or startup failure are fatal, never a skip and never a Docker fallback.
 package testpg
 
@@ -13,12 +14,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Superuser is the cluster's bootstrap superuser, the role Start's URL connects as.
 const Superuser = "finstore_super"
 
-// Database is the database Start creates for the test.
+// Database is the database Start creates for the test. A clone from Migrated has another name: see
+// DatabaseName.
 const Database = "finstore"
 
 // Timeouts. A start waits for the server to accept connections for startTimeoutSeconds, which a
@@ -31,75 +35,160 @@ const (
 	commandTimeout      = 2 * time.Minute
 )
 
-// Start starts a private cluster and returns a pgx URL for Superuser on Database, over a Unix
-// socket with TCP disabled. Authentication is trust, so any role in the cluster can connect
-// without a password: use UserURL to connect as another role. The cluster is stopped and removed
-// when the test ends. Tests never share a cluster with another top-level test or with a
-// developer's running database.
+// Start starts a private server with one empty database, Database, and returns a pgx URL for
+// Superuser on it, over a Unix socket with TCP disabled. Authentication is trust, so any role in the
+// cluster can connect without a password: use UserURL to connect as another role. The server is
+// stopped and removed when the test ends.
+//
+// Roles, and settings made on them, belong to a server and not to a database, so a test that changes
+// one, restores a dump or needs a server nothing has been set up on uses Start. Every other test
+// uses Migrated, which is far cheaper.
 func Start(t testing.TB) string {
 	t.Helper()
-	bins := make(map[string]string)
-	for _, name := range []string{"initdb", "pg_ctl", "postgres", "psql"} {
-		path, err := exec.LookPath(name)
-		if err != nil {
-			t.Fatalf("native PostgreSQL prerequisite: %s: %v", name, err)
-		}
-		bins[name] = path
-	}
-	// Keep the Unix socket pathname below the macOS 104-byte limit even when
-	// Go's per-test temporary directory name is long.
-	root, err := os.MkdirTemp("", "finstore-pg-")
+	srv, err := startServer("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := filepath.Join(root, "data")
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	execute := func(name string, args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, bins[name], args...) // #nosec G204 -- binaries found on PATH, fixed arguments
-		// Do not let a developer's PG environment redirect utility connections.
-		for _, value := range os.Environ() {
-			if !strings.HasPrefix(value, "PG") {
-				cmd.Env = append(cmd.Env, value)
-			}
+	t.Cleanup(func() {
+		if err := srv.stop(); err != nil {
+			t.Error(err)
 		}
-		out, err := cmd.CombinedOutput()
-		return string(out), err
+	})
+	if err := srv.admin(context.Background(), "CREATE DATABASE "+Database); err != nil {
+		t.Fatalf("create native fixture database: %v", err)
 	}
-	if out, err := execute("initdb", "-D", data, "-A", "trust", "-U", Superuser, "--no-locale", "--encoding=UTF8"); err != nil {
-		t.Fatalf("initdb: %v\n%s", err, out)
+	return srv.url(Database)
+}
+
+// server is a running PostgreSQL server whose files, socket included, are all under root.
+type server struct {
+	root string
+	bins map[string]string
+}
+
+// startServer initialises and starts a server. extraConf is added to its postgresql.conf.
+func startServer(extraConf string) (_ *server, err error) {
+	srv := &server{bins: make(map[string]string)}
+	for _, name := range []string{"initdb", "pg_ctl", "postgres"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			return nil, fmt.Errorf("native PostgreSQL prerequisite: %s: %w", name, err)
+		}
+		srv.bins[name] = path
+	}
+	// Keep the Unix socket pathname below the macOS 104-byte limit even when
+	// Go's per-test temporary directory name is long.
+	if srv.root, err = os.MkdirTemp("", "finstore-pg-"); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(srv.root)
+		}
+	}()
+	if out, err := srv.execute("initdb", "-D", srv.data(), "-A", "trust", "-U", Superuser, "--no-locale", "--encoding=UTF8"); err != nil {
+		return nil, fmt.Errorf("initdb: %w\n%s", err, out)
 	}
 	// Configuration is a file, not shell quoting of a potentially unusual path.
 	conf := "listen_addresses = ''\nunix_socket_permissions = 0700\nunix_socket_directories = '" +
-		strings.ReplaceAll(root, "'", "''") + "'\nfsync = off\nfull_page_writes = off\nsynchronous_commit = off\n"
-	if err := os.WriteFile(filepath.Join(data, "postgresql.conf"), []byte(conf), 0o600); err != nil {
-		t.Fatal(err)
+		strings.ReplaceAll(srv.root, "'", "''") + "'\nfsync = off\nfull_page_writes = off\nsynchronous_commit = off\n" + extraConf
+	if err := os.WriteFile(filepath.Join(srv.data(), "postgresql.conf"), []byte(conf), 0o600); err != nil {
+		return nil, err
 	}
-	t.Cleanup(func() {
-		if out, err := execute("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", strconv.Itoa(stopTimeoutSeconds), "stop"); err != nil {
-			t.Errorf("stop native PostgreSQL: %v\n%s", err, out)
+	logFile := filepath.Join(srv.root, "server.log")
+	if out, err := srv.execute("pg_ctl", "-D", srv.data(), "-l", logFile, "-w", "-t", strconv.Itoa(startTimeoutSeconds), "start"); err != nil {
+		log, _ := os.ReadFile(logFile) // #nosec G304 -- our own temporary directory
+		_ = srv.stop()                 // it may have started after the wait ended
+		return nil, fmt.Errorf("start native PostgreSQL: %w\n%s\n%s", err, out, log)
+	}
+	return srv, nil
+}
+
+func (s *server) data() string { return filepath.Join(s.root, "data") }
+
+// url is a pgx URL for Superuser on database.
+func (s *server) url(database string) string {
+	return fmt.Sprintf("postgresql://%s@/%s?host=%s&sslmode=disable", Superuser, database, url.QueryEscape(s.root))
+}
+
+// stop stops the server and removes its files.
+func (s *server) stop() error {
+	defer func() { _ = os.RemoveAll(s.root) }()
+	if out, err := s.execute("pg_ctl", "-D", s.data(), "-m", "immediate", "-w", "-t", strconv.Itoa(stopTimeoutSeconds), "stop"); err != nil {
+		return fmt.Errorf("stop native PostgreSQL: %w\n%s", err, out)
+	}
+	return nil
+}
+
+func (s *server) execute(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.bins[name], args...) // #nosec G204 -- binaries found on PATH, fixed arguments
+	// Do not let a developer's PG environment redirect utility connections.
+	for _, value := range os.Environ() {
+		if !strings.HasPrefix(value, "PG") {
+			cmd.Env = append(cmd.Env, value)
 		}
-	})
-	if out, err := execute("pg_ctl", "-D", data, "-l", filepath.Join(root, "server.log"), "-w", "-t", strconv.Itoa(startTimeoutSeconds), "start"); err != nil {
-		log, _ := os.ReadFile(filepath.Join(root, "server.log")) // #nosec G304 -- our own temporary directory
-		t.Fatalf("start native PostgreSQL: %v\n%s\n%s", err, out, log)
 	}
-	if out, err := execute("psql", "-X", "-h", root, "-U", Superuser, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE "+Database); err != nil {
-		t.Fatalf("create native fixture database: %v\n%s", err, out)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// admin runs statements as Superuser on the server's own postgres database, each on its own: CREATE
+// DATABASE and DROP DATABASE refuse to run in a transaction.
+func (s *server) admin(ctx context.Context, statements ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, s.url("postgres"))
+	if err != nil {
+		return err
 	}
-	t.Logf("native PostgreSQL cluster via %s; TCP disabled", bins["postgres"])
-	return fmt.Sprintf("postgresql://%s@/%s?host=%s&sslmode=disable", Superuser, Database, url.QueryEscape(root))
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	for _, stmt := range statements {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
+	}
+	return nil
 }
 
 // UserURL returns rawURL with its user replaced by user, for connecting to the same cluster and
 // database as another role.
 func UserURL(t testing.TB, rawURL, user string) string {
 	t.Helper()
+	out, err := userURL(rawURL, user)
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	return out
+}
+
+func userURL(rawURL, user string) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	u.User = url.User(user)
+	return u.String(), nil
+}
+
+// DatabaseURL returns rawURL with its database replaced by database.
+func DatabaseURL(t testing.TB, rawURL, database string) string {
+	t.Helper()
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		t.Fatalf("parse test database URL: %v", err)
 	}
-	u.User = url.User(user)
+	u.Path = "/" + database
 	return u.String()
+}
+
+// DatabaseName returns the name of the database rawURL connects to.
+func DatabaseName(t testing.TB, rawURL string) string {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	return strings.TrimPrefix(u.Path, "/")
 }
