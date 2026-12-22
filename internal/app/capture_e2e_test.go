@@ -14,6 +14,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/app"
 	"github.com/rknightion/finstore/internal/config"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzotest"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
@@ -91,7 +92,7 @@ func txn(id, account, created string, amount int64, extra string) string {
 // checked against the balances, a closed account whose balance will never match must be
 // acceptable, and loading everything again must change nothing.
 func TestLoadCaptureEndToEnd(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -104,12 +105,6 @@ func TestLoadCaptureEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &world{t: t, super: super, cfg: cfg, fake: monzotest.New(monzotest.WithClock(time.Now)), stderr: &syncBuffer{}}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
-	}
 
 	t0 := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	at := func(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }

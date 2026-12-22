@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rknightion/finstore/internal/config"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -63,7 +64,7 @@ func (r *payeeRig) keyOf(desc string) string {
 func newPayeeRig(t *testing.T) *payeeRig {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -76,8 +77,6 @@ func newPayeeRig(t *testing.T) *payeeRig {
 		t.Fatal(err)
 	}
 	r := &payeeRig{t: t, cfg: cfg}
-	r.mustRun(Bootstrap)
-	r.mustRun(Migrate)
 	r.mustRun(func(ctx context.Context, e Env) int {
 		return AccountAdd(ctx, e, AccountSpec{Slug: "bank-main", Type: "current", Currency: "GBP", Name: "made-up"})
 	})

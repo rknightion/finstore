@@ -22,13 +22,7 @@ import (
 // mandate that attached to nothing; a source whose mandates have all attached reads 0.
 func TestStatusPublisherReportsUnresolvedMandates(t *testing.T) {
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), ledger.NormaliserRev); err != nil {
-		t.Fatal(err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/config"
 	"github.com/rknightion/finstore/internal/importer/importertest"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -18,7 +19,7 @@ import (
 // alone would pass if every rejection read the same.
 func TestRejectedImportReportsItsReason(t *testing.T) {
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -38,7 +39,6 @@ func TestRejectedImportReportsItsReason(t *testing.T) {
 		return code, stderr.String()
 	}
 	for _, fn := range []func(context.Context, Env) int{
-		Bootstrap, Migrate,
 		func(ctx context.Context, e Env) int {
 			return AccountAdd(ctx, e, AccountSpec{Slug: "bank-joint", Type: "joint", Currency: "GBP", Name: "made-up", ExpectsImports: true})
 		},

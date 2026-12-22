@@ -70,7 +70,7 @@ func rawCounts(t *testing.T, url string) map[string]int {
 
 func newRestoreFixture(t *testing.T) restoreFixture {
 	t.Helper()
-	c := newCluster(t)
+	c := newPrivateCluster(t)
 	// Operator roles finstore knows nothing about: a monitoring login with a read grant, and a
 	// reporting login that is a member of finstore_agent with a grant of its own.
 	execAll(t, c.super,

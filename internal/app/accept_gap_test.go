@@ -10,6 +10,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/config"
 	"github.com/rknightion/finstore/internal/importer/importertest"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -19,7 +20,7 @@ import (
 // coverage view, and stays out of it after a rebuild from raw.
 func TestAcceptGapAcceptsOnlyAGapWithNoDifferenceAndSurvivesARebuild(t *testing.T) {
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -55,8 +56,6 @@ func TestAcceptGapAcceptsOnlyAGapWithNoDifferenceAndSurvivesARebuild(t *testing.
 		g.SortCode, g.Account = "11-22-33", "12345678"
 		return string(g.PDF())
 	}
-	mustRun(Bootstrap)
-	mustRun(Migrate)
 	for slug, marchOpening := range map[string]int64{"bank-joint": 50000, "bank-other": 60000} {
 		mustRun(func(ctx context.Context, e Env) int {
 			return AccountAdd(ctx, e, AccountSpec{Slug: slug, Type: "joint", Currency: "GBP", Name: "made-up"})

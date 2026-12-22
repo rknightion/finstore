@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/rknightion/finstore/internal/config"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -18,7 +19,7 @@ import (
 // the same transaction.
 func TestPayeeCategoryAndScopeCommandsWriteOrRefuseWithoutARawRow(t *testing.T) {
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -44,8 +45,6 @@ func TestPayeeCategoryAndScopeCommandsWriteOrRefuseWithoutARawRow(t *testing.T) 
 		}
 		return out
 	}
-	mustRun(Bootstrap)
-	mustRun(Migrate)
 	mustRun(func(ctx context.Context, e Env) int {
 		return AccountAdd(ctx, e, AccountSpec{Slug: "bank-joint", Type: "joint", Currency: "GBP", Name: "made-up"})
 	})

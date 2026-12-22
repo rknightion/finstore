@@ -17,13 +17,10 @@ import (
 
 // The insight tools' reads against the real views. Every value is made up.
 
-// reader opens the MCP reader on the fixture's cluster.
+// reader opens the MCP reader on the fixture's database.
 func (f *insightFixture) reader() *store.Reader {
 	f.t.Helper()
 	ctx := context.Background()
-	if err := store.EnableMCPLogin(ctx, f.super, "mcp-secret"); err != nil {
-		f.t.Fatalf("EnableMCPLogin: %v", err)
-	}
 	r, err := store.OpenReader(ctx, testpg.UserURL(f.t, f.super, store.RoleMCP))
 	if err != nil {
 		f.t.Fatalf("OpenReader: %v", err)

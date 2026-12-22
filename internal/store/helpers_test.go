@@ -15,27 +15,42 @@ import (
 
 const testRev = 1
 
-// cluster is a private PostgreSQL cluster bootstrapped and migrated as production is.
+// cluster is a database bootstrapped and migrated as production is, with the finstore_mcp login on.
 type cluster struct {
 	super, owner, app string
 }
 
+// newCluster gives the test a database of its own on the server the package shares. Its roles are
+// shared: a test that changes one uses newPrivateCluster.
 func newCluster(t *testing.T) cluster {
 	t.Helper()
+	return clusterAt(t, testpg.Migrated(t, testRev))
+}
+
+// newPrivateCluster is newCluster on a server of the test's own.
+func newPrivateCluster(t *testing.T) cluster {
+	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
+	c := clusterAt(t, testpg.Start(t))
+	if err := store.Bootstrap(ctx, c.super, "owner-secret", "app-secret"); err != nil {
 		t.Fatalf("Bootstrap: %v", err)
 	}
-	c := cluster{
-		super: super,
-		owner: testpg.UserURL(t, super, store.RoleOwner),
-		app:   testpg.UserURL(t, super, store.RoleApp),
+	if err := store.EnableMCPLogin(ctx, c.super, "mcp-secret"); err != nil {
+		t.Fatalf("EnableMCPLogin: %v", err)
 	}
 	if err := store.Migrate(ctx, c.owner, testRev); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	return c
+}
+
+func clusterAt(t *testing.T, super string) cluster {
+	t.Helper()
+	return cluster{
+		super: super,
+		owner: testpg.UserURL(t, super, store.RoleOwner),
+		app:   testpg.UserURL(t, super, store.RoleApp),
+	}
 }
 
 func openStore(t *testing.T, url string) *store.Store {

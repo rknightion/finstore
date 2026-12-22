@@ -13,6 +13,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/app"
 	"github.com/rknightion/finstore/internal/config"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzotest"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
@@ -23,7 +24,7 @@ import (
 // that a connect attempt past its time is marked expired; seeing that proves the scheduler is
 // wired, the job runs at start, and the app role may do what the job does.
 func TestServeRunsItsScheduledJobs(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -43,12 +44,6 @@ func TestServeRunsItsScheduledJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &world{t: t, super: super, cfg: cfg, fake: monzotest.New(monzotest.WithClock(time.Now)), stderr: &syncBuffer{}}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
-	}
 	w.queryInt(`INSERT INTO sync.connect_attempt (source, state_sha256, started_at, expires_at)
 		VALUES ('monzo', '\x00', now() - interval '2 hours', now() - interval '1 hour') RETURNING id`)
 
@@ -93,7 +88,7 @@ func TestServeRunsItsScheduledJobs(t *testing.T) {
 // TrueLayer connect run a restart would end. The service must fail on the listen before any of
 // that: no bank call, no background work and nothing in the database changed.
 func TestServeThatCannotListenMakesNoBankCallAndLeavesStateAlone(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	var hits atomic.Int32
 	bank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -109,12 +104,6 @@ func TestServeThatCannotListenMakesNoBankCallAndLeavesStateAlone(t *testing.T) {
 	cfg := tlEnv(t, super, bank.URL, bank.URL)
 	cfg.ListenAddr = taken.Addr().String()
 	w := &world{t: t, super: super, cfg: cfg, fake: monzotest.New(monzotest.WithClock(time.Now)), stderr: &syncBuffer{}}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
-	}
 	sources := []string{"monzo", srcLloyds}
 	for _, source := range sources {
 		w.queryInt(`INSERT INTO sync.consent (source, state, token_issued_at, is_current)

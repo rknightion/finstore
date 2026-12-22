@@ -141,13 +141,7 @@ func refetchDir(t *testing.T) (string, []entry) {
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), ledger.NormaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatalf("Open: %v", err)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/config"
 	"github.com/rknightion/finstore/internal/importer/importertest"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/telemetry"
@@ -63,7 +64,7 @@ func TestReadDumpStatus(t *testing.T) {
 // or fires wrongly.
 func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 	ctx := context.Background()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -82,9 +83,6 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 			t.Fatalf("exit %d: %s", code, stderr.String())
 		}
 	}
-	run("", Bootstrap)
-	run("", Migrate)
-
 	// Two statement-fed accounts: one that expects imports, whose newest statement ends (31 March)
 	// well after its newest transaction (9 March), so the metric tells the statement's date from
 	// the transaction's, and one that expects none.

@@ -612,14 +612,7 @@ type fidEnv struct {
 func newFidEnv(t *testing.T) *fidEnv {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	ownerURL := testpg.UserURL(t, super, store.RoleOwner)
-	if err := store.Migrate(ctx, ownerURL, ledger.NormaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	app, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatalf("Open: %v", err)

@@ -53,8 +53,12 @@ for recipes, CI and examples.
 ## Task interface
 
 `just check` is the gate and must pass before you commit. Run `just` with stdin from `/dev/null`.
-The tests start a private PostgreSQL cluster, so the PostgreSQL 18 server binaries (`initdb`,
+The tests start their own PostgreSQL servers, so the PostgreSQL 18 server binaries (`initdb`,
 `pg_ctl`, `postgres`) must be on `PATH`. A missing binary fails the tests; it never skips them.
+
+A database test calls `testpg.Migrated`: one server per test binary, and a clone of a migrated template
+for each test. Roles are shared across that server. A test that changes a role, restores a dump or needs
+an empty server calls `testpg.Start` and is listed with its reason in `internal/testpg/private.go`.
 
 ## Tracking work
 

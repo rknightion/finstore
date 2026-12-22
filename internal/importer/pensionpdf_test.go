@@ -663,13 +663,7 @@ type ppdfEnv struct {
 func newPPDFEnv(t *testing.T) *ppdfEnv {
 	t.Helper()
 	ctx := context.Background()
-	super := testpg.Start(t)
-	if err := store.Bootstrap(ctx, super, "owner-secret", "app-secret"); err != nil {
-		t.Fatalf("Bootstrap: %v", err)
-	}
-	if err := store.Migrate(ctx, testpg.UserURL(t, super, store.RoleOwner), ledger.NormaliserRev); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	app, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
 	if err != nil {
 		t.Fatal(err)

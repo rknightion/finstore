@@ -15,11 +15,18 @@ import (
 	"github.com/rknightion/finstore/internal/testpg"
 )
 
-// openReader opens a reader as finstore_mcp on a fresh cluster.
+// openReader opens a reader as finstore_mcp on a fresh database.
 func openReader(t *testing.T, opts ...store.OpenOption) (*store.Reader, cluster) {
 	t.Helper()
 	c := newCluster(t)
 	return openReaderAt(t, c, c.mcpURL(t), opts...), c
+}
+
+// openPrivateReader is openReader on a server of the test's own, for a test that changes the role.
+func openPrivateReader(t *testing.T) (*store.Reader, cluster) {
+	t.Helper()
+	c := newPrivateCluster(t)
+	return openReaderAt(t, c, c.mcpURL(t)), c
 }
 
 func openReaderAt(t *testing.T, c cluster, url string, opts ...store.OpenOption) *store.Reader {
@@ -88,7 +95,7 @@ func TestReaderOutcomes(t *testing.T) {
 }
 
 // tamper does to the role what a login as it can do for itself: remove its limits, role-wide and
-// for the database, and turn read-only off.
+// for the database, and turn read-only off. The cluster must be a private one.
 func tamper(t *testing.T, c cluster) {
 	t.Helper()
 	conn := connect(t, c.super)
@@ -107,7 +114,7 @@ func tamper(t *testing.T, c cluster) {
 // The reader's own 15 s statement_timeout ends a statement that runs too long, even for a role whose
 // settings were rewritten (a login as the role can ALTER ROLE itself, per database too).
 func TestReaderTimesOutAtFifteenSeconds(t *testing.T) {
-	r, c := openReader(t)
+	r, c := openPrivateReader(t)
 	tamper(t, c)
 	start := time.Now()
 	_, err := r.Query(context.Background(), "SELECT pg_sleep(30)", smallLimits)
@@ -294,7 +301,7 @@ func TestReaderEncodesEveryType(t *testing.T) {
 // default were turned off still cannot write, not even to a temporary table (which its grants
 // would allow in a read-write transaction).
 func TestReaderTransactionIsReadOnlyWhateverTheRoleDefaultSays(t *testing.T) {
-	r, c := openReader(t)
+	r, c := openPrivateReader(t)
 	ctx := context.Background()
 	tamper(t, c)
 	for _, sql := range []string{
@@ -428,7 +435,7 @@ func TestReaderSerialisesCallsAndReturnsBusyPastTheWait(t *testing.T) {
 // The reader's limits are its own: startup parameters outrank what the role says, so a role whose
 // settings were all rewritten still gets 15 s, 2 s, 30 s and read only, and cannot write or create.
 func TestReaderLimitsHoldWhateverTheRoleSettingsSay(t *testing.T) {
-	r, c := openReader(t)
+	r, c := openPrivateReader(t)
 	ctx := context.Background()
 	tamper(t, c)
 	// A direct login sees the tampered values: the premise of the test.
@@ -550,8 +557,7 @@ func TestReaderCheckRole(t *testing.T) {
 
 func TestOpenReaderFailsWhenTheDatabaseIsUnreachable(t *testing.T) {
 	c := newCluster(t)
-	url := c.mcpURL(t)
-	url = strings.Replace(url, "/finstore?", "/no_such_database?", 1)
+	url := testpg.DatabaseURL(t, c.mcpURL(t), "no_such_database")
 	r, err := store.OpenReader(context.Background(), url)
 	if err == nil {
 		r.Close()

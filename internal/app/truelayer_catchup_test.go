@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rknightion/finstore/internal/app"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzotest"
 	"github.com/rknightion/finstore/internal/scheduler"
 	"github.com/rknightion/finstore/internal/testpg"
@@ -50,7 +51,7 @@ func zoneNowIsNoon(t *testing.T) *time.Location {
 // (no run and no bank call) when it is after, when the consent is lost or expired, or when a
 // connection has no consent.
 func TestServeCatchesUpAMissedTrueLayerSync(t *testing.T) {
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	now := time.Now()
 
 	mfake := monzotest.New(monzotest.WithClock(time.Now))
@@ -75,12 +76,6 @@ func TestServeCatchesUpAMissedTrueLayerSync(t *testing.T) {
 			},
 		},
 		tl: tfake, workers: map[string]*truelayer.Worker{},
-	}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
 	}
 
 	// start runs the service until the returned stop. jobs gives the job names it registered, and

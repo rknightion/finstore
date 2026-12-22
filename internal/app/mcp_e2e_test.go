@@ -23,6 +23,7 @@ import (
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
+	"github.com/rknightion/finstore/internal/testpg"
 )
 
 const mcpCap = "example.com/cap/finstore"
@@ -488,7 +489,7 @@ func TestServeRefusesAnMCPURLWhoseRoleIsNotFinstoreMCP(t *testing.T) {
 func TestServeRefusesAnUnreachableMCPDatabase(t *testing.T) {
 	w, cfg := mcpConfig(t, telemetrytest.New(t))
 	cfg.OTLPEndpoint = ""
-	cfg.MCPDatabaseURL = strings.Replace(cfg.MCPDatabaseURL, "/finstore?", "/no_such_database?", 1)
+	cfg.MCPDatabaseURL = testpg.DatabaseURL(t, cfg.MCPDatabaseURL, "no_such_database")
 	if s, code := tryServe(t, cfg, w, true); s != nil || code != app.ExitError {
 		t.Errorf("serve started (%v) or exited %d, want exit %d", s != nil, code, app.ExitError)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/app"
 	"github.com/rknightion/finstore/internal/config"
+	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzotest"
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
@@ -25,11 +26,11 @@ const testVersion = "main-test123"
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// newTelemetryWorld bootstraps and migrates a fresh database with telemetry off, then returns a
+// newTelemetryWorld takes a fresh migrated database, set up without telemetry, and returns a
 // configuration with OTLP pointed at sink, so only the commands a test runs reach the sink.
 func newTelemetryWorld(t *testing.T, sink *telemetrytest.Sink, extra map[string]string) (*world, config.Config) {
 	t.Helper()
-	super := testpg.Start(t)
+	super := testpg.Migrated(t, ledger.NormaliserRev)
 	env := map[string]string{
 		config.EnvSuperuserDatabaseURL: super,
 		config.EnvOwnerDatabaseURL:     testpg.UserURL(t, super, store.RoleOwner),
@@ -53,12 +54,6 @@ func newTelemetryWorld(t *testing.T, sink *telemetrytest.Sink, extra map[string]
 		t.Fatal(err)
 	}
 	w := &world{t: t, super: super, cfg: cfg, fake: monzotest.New(monzotest.WithClock(time.Now)), stderr: &syncBuffer{}}
-	if code, _ := w.command(nil, app.Bootstrap); code != app.ExitOK {
-		t.Fatalf("bootstrap: %s", w.stderr.String())
-	}
-	if code, _ := w.command(nil, app.Migrate); code != app.ExitOK {
-		t.Fatalf("migrate: %s", w.stderr.String())
-	}
 	cfg.OTLPEndpoint = sink.URL()
 	return w, cfg
 }
