@@ -42,9 +42,13 @@ const (
 //
 // Roles, and settings made on them, belong to a server and not to a database, so a test that changes
 // one, restores a dump or needs a server nothing has been set up on uses Start. Every other test
-// uses Migrated, which is far cheaper.
+// uses Migrated, which is far cheaper. A test that calls Start must be listed in privateServers
+// with its reason; one that is not fails here.
 func Start(t testing.TB) string {
 	t.Helper()
+	if err := checkPrivate(testPackage, t.Name()); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := startServer("")
 	if err != nil {
 		t.Fatal(err)
