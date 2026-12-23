@@ -1,5 +1,7 @@
 ---
 description: "The eleven read-only MCP tools finstore offers: what each returns, its row and size limits, and how to read null values."
+kind: reference
+reader: user
 ---
 
 # The MCP tools

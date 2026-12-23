@@ -1,5 +1,7 @@
 ---
 description: "Every finstore environment variable with the commands that need it, its default and its meaning. There is no configuration file."
+kind: reference
+reader: operator
 ---
 
 # Configuration

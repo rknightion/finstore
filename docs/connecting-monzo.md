@@ -1,5 +1,7 @@
 ---
 description: "Connect a Monzo account to finstore: the approval flow, the five-minute full-history window, the 90-day consent and the hourly and nightly syncs."
+kind: guide
+reader: operator
 ---
 
 # Connecting Monzo

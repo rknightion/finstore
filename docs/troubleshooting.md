@@ -1,5 +1,7 @@
 ---
 description: "Symptoms, causes and fixes for consent loss, rate limits, partial TrueLayer runs, reconciliation mismatches and rejected imports."
+kind: guide
+reader: operator
 ---
 
 # Troubleshooting

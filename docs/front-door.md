@@ -1,5 +1,7 @@
 ---
 description: "How users and agents reach finstore: the Tailscale sidecar in the example deployment, or a reverse proxy that signs users in."
+kind: guide
+reader: operator
 ---
 
 # Front door and sign-in

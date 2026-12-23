@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # agent.pending_transactions
 
 ## Description

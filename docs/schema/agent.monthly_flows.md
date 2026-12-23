@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # agent.monthly_flows
 
 ## Description

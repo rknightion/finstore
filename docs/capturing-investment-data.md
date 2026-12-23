@@ -1,5 +1,7 @@
 ---
 description: "The routine that takes Fidelity and Aviva files into a working folder and imports them: page allow-list, stop conditions and exit codes."
+kind: guide
+reader: operator
 ---
 
 # Capturing pension and investment data

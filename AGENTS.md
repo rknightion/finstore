@@ -115,4 +115,5 @@ file such as `ROADMAP.md` beside them.
   `docs/configuration.md`, `docs/data-model.md` and `docs/getting-started.md` before changing a
   command's behaviour, the schemas or the deploy example: they are the operator's contract. Keep the
   pages true of the code, and add every new page to the nav in `docs.toml`. `docs/schema/` is generated
-  by `just schema-docs`; `docs/designs/` is not published.
+  by `just schema-docs`, which also sets the page kind of the published schema pages; `docs/designs/` holds
+  design records.

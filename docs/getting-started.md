@@ -1,5 +1,7 @@
 ---
 description: "Install finstore with Docker Compose, create the database roles, start the service, connect your first bank and check that the data is arriving."
+kind: guide
+reader: operator
 ---
 
 # Getting started

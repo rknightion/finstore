@@ -1,5 +1,7 @@
 ---
 description: "How finstore stores bank data: the raw, core, sync, secret and agent schemas, versioned transactions, and the checks that reconcile them."
+kind: explanation
+reader: user
 ---
 
 # How the data is stored

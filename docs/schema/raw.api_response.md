@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # raw.api_response
 
 ## Columns

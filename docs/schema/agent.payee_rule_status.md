@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # agent.payee_rule_status
 
 ## Description

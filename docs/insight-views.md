@@ -1,5 +1,7 @@
 ---
 description: "The agent views that classify spending, income and recurring payments, the flow classes, and the commands that correct payees and transactions."
+kind: reference
+reader: user
 ---
 
 # Insight views and corrections

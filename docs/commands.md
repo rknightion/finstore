@@ -1,5 +1,7 @@
 ---
 description: "Every finstore command with the database role it uses, its flags and its behaviour, plus the exit codes an import or verify can return."
+kind: reference
+reader: operator
 ---
 
 # Commands

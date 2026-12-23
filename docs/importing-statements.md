@@ -1,5 +1,7 @@
 ---
 description: "Create an account for a bank that has no API, import its PDF or CSV statements, and handle gaps, ended accounts and bank references."
+kind: guide
+reader: operator
 ---
 
 # Importing statements

@@ -1,5 +1,7 @@
 ---
 description: "Back up finstore with the nightly dump script and restore it into an empty database, including what the dump leaves out and how to check a restore."
+kind: guide
+reader: operator
 ---
 
 # Backups and restore
