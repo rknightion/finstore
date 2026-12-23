@@ -43,9 +43,6 @@ func NewCore(q DBTX, schema string) (Core, error) {
 	return Core{q: q, schema: schema}, nil
 }
 
-// Schema returns the schema c is bound to.
-func (c Core) Schema() string { return c.schema }
-
 // sql replaces every "core." in stmt with the bound schema. Statements are constants of this
 // package and the schema is allow-listed by NewCore.
 func (c Core) sql(stmt string) string {
@@ -917,18 +914,6 @@ func (c Core) GetProjectionState(ctx context.Context) (ProjectionState, error) {
 		return ProjectionState{}, fmt.Errorf("store: get projection state: %w", err)
 	}
 	return p, nil
-}
-
-// SetProjectionState writes the projection state row.
-func (c Core) SetProjectionState(ctx context.Context, p ProjectionState) error {
-	_, err := c.q.Exec(ctx, c.sql(`INSERT INTO core.projection_state (only_row, last_seq, normaliser_rev, zone) VALUES (true, $1, $2, $3)
-		ON CONFLICT (only_row) DO UPDATE SET last_seq = EXCLUDED.last_seq, normaliser_rev = EXCLUDED.normaliser_rev,
-		  zone = EXCLUDED.zone`),
-		p.LastSeq, p.NormaliserRev, p.Zone)
-	if err != nil {
-		return fmt.Errorf("store: set projection state: %w", err)
-	}
-	return nil
 }
 
 // SetZone records the time zone the projection is built with. The row must exist.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -105,9 +104,6 @@ type Config struct {
 	MCPDatabaseURL string
 	MCPAppCap      string
 }
-
-// FromEnv loads the configuration from the process environment.
-func FromEnv() (Config, error) { return Load(os.Getenv) }
 
 // Load builds a Config from getenv, applying defaults. Every variable that is
 // set must parse, whatever the command; presence is checked by Require.
