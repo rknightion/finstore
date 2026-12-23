@@ -376,6 +376,15 @@ func withWriter(ctx context.Context, e Env, t cliTelemetry, command string, fn f
 	return st.WithWriterLock(ctx, command, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, tx, l) })
 }
 
+// appendAndProjectOperatorEntry uses the transaction and lock held by withWriter.
+func appendAndProjectOperatorEntry(ctx context.Context, tx pgx.Tx, l *ledger.Ledger, entry store.OperatorEntry) error {
+	if _, err := store.InsertOperatorEntry(ctx, tx, entry); err != nil {
+		return err
+	}
+	_, err := l.CatchUp(ctx, tx, store.SchemaCore)
+	return err
+}
+
 // AccountAdd creates a file-fed account by writing an operator entry and normalising it.
 func AccountAdd(ctx context.Context, e Env, spec AccountSpec) int {
 	return e.withTelemetry(ctx, "account add", func(ctx context.Context, t cliTelemetry) int {
@@ -409,13 +418,9 @@ func accountAdd(ctx context.Context, e Env, t cliTelemetry, spec AccountSpec) in
 				return err
 			}
 		}
-		if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{
+		return appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{
 			Kind: entryAccountAdd, Payload: payload, EnteredAt: e.now(),
-		}); err != nil {
-			return err
-		}
-		_, err = l.CatchUp(ctx, tx, store.SchemaCore)
-		return err
+		})
 	})
 	if err != nil {
 		return e.fail(err)
@@ -497,13 +502,9 @@ func acceptDifference(ctx context.Context, e Env, t cliTelemetry, slug, reason s
 		if err != nil {
 			return err
 		}
-		if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{
+		return appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{
 			Kind: entryAcceptDifference, Payload: payload, EnteredAt: e.now(),
-		}); err != nil {
-			return err
-		}
-		_, err = l.CatchUp(ctx, tx, store.SchemaCore)
-		return err
+		})
 	})
 	if err != nil {
 		return e.fail(err)
@@ -559,13 +560,9 @@ func acceptGap(ctx context.Context, e Env, t cliTelemetry, slug string, after, b
 		if err != nil {
 			return err
 		}
-		if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{
+		return appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{
 			Kind: entryAcceptGap, Payload: payload, EnteredAt: e.now(),
-		}); err != nil {
-			return err
-		}
-		_, err = l.CatchUp(ctx, tx, store.SchemaCore)
-		return err
+		})
 	})
 	if err != nil {
 		return e.fail(err)
@@ -607,13 +604,9 @@ func accountEnd(ctx context.Context, e Env, t cliTelemetry, slug string, lastDat
 		if account.Type == typePlatform {
 			return fmt.Errorf("account %s is a platform: end each of its accounts on its own", slug)
 		}
-		if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{
+		return appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{
 			Kind: entryAccountEnd, Payload: payload, EnteredAt: e.now(),
-		}); err != nil {
-			return err
-		}
-		_, err = l.CatchUp(ctx, tx, store.SchemaCore)
-		return err
+		})
 	})
 	if err != nil {
 		return e.fail(err)
