@@ -22,8 +22,7 @@ import (
 )
 
 const (
-	// DefaultClientID and DefaultClientSecret are the client credentials the fake accepts unless
-	// WithClientCredentials replaces them.
+	// DefaultClientID and DefaultClientSecret are the synthetic client credentials the fake accepts.
 	DefaultClientID     = "client-test-0001"
 	DefaultClientSecret = "secret-test-0001"
 
@@ -174,11 +173,6 @@ type Option func(*Fake)
 // WithClock sets the time source. Advance adds to whatever it returns.
 func WithClock(now func() time.Time) Option { return func(f *Fake) { f.base = now } }
 
-// WithClientCredentials sets the client id and secret the token endpoint accepts.
-func WithClientCredentials(id, secret string) Option {
-	return func(f *Fake) { f.clientID, f.clientSecret = id, secret }
-}
-
 // WithEarliestFrom sets the earliest from date a transactions call accepts; an earlier one is
 // refused with 400 invalid_date_range. The default is 2021-01-01.
 func WithEarliestFrom(d time.Time) Option { return func(f *Fake) { f.earliest = civil(d) } }
@@ -193,10 +187,6 @@ func WithTokenLifetime(d time.Duration) Option { return func(f *Fake) { f.tokenL
 // WithRotatingRefreshTokens makes every refresh return a new refresh token. By default the refresh
 // token stays the same, as TrueLayer documents.
 func WithRotatingRefreshTokens() Option { return func(f *Fake) { f.rotate = true } }
-
-// WithLocation sets the zone whose calendar day the daily call limit counts in. The default is
-// Europe/London.
-func WithLocation(loc *time.Location) Option { return func(f *Fake) { f.loc = loc } }
 
 type txn struct {
 	Transaction
@@ -244,15 +234,13 @@ type provider struct {
 type Fake struct {
 	mu sync.Mutex
 
-	base         func() time.Time
-	offset       time.Duration
-	clientID     string
-	clientSecret string
-	earliest     time.Time
-	tokenLife    time.Duration
-	consentLife  time.Duration
-	rotate       bool
-	loc          *time.Location
+	base        func() time.Time
+	offset      time.Duration
+	earliest    time.Time
+	tokenLife   time.Duration
+	consentLife time.Duration
+	rotate      bool
+	dayLocation *time.Location
 
 	providers map[string]*provider
 	codes     map[string]string // code -> provider
@@ -283,21 +271,19 @@ func New(opts ...Option) *Fake {
 		london = time.UTC
 	}
 	f := &Fake{
-		base:         func() time.Time { return start },
-		clientID:     DefaultClientID,
-		clientSecret: DefaultClientSecret,
-		earliest:     time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
-		tokenLife:    DefaultTokenLifetime,
-		consentLife:  ConsentLifetime,
-		loc:          london,
-		providers:    map[string]*provider{},
-		codes:        map[string]string{},
-		failTx:       map[string]int{},
-		fail429:      map[string]int{},
-		failStatus:   map[string]int{},
-		failMe:       map[string]int{},
-		failCode:     map[string]string{},
-		daily:        map[string]int{},
+		base:        func() time.Time { return start },
+		earliest:    time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
+		tokenLife:   DefaultTokenLifetime,
+		consentLife: ConsentLifetime,
+		dayLocation: london,
+		providers:   map[string]*provider{},
+		codes:       map[string]string{},
+		failTx:      map[string]int{},
+		fail429:     map[string]int{},
+		failStatus:  map[string]int{},
+		failMe:      map[string]int{},
+		failCode:    map[string]string{},
+		daily:       map[string]int{},
 	}
 	for _, o := range opts {
 		o(f)
@@ -428,7 +414,7 @@ func (f *Fake) Authorise(authLink string) (code, state string, err error) {
 	}
 	q := u.Query()
 	pid := q.Get("provider_id")
-	if pid == "" || q.Get("response_type") != "code" || q.Get("client_id") != f.clientIDLocked() {
+	if pid == "" || q.Get("response_type") != "code" || q.Get("client_id") != DefaultClientID {
 		return "", "", fmt.Errorf("truelayertest: auth link lacks provider_id, response_type=code or the client id")
 	}
 	f.mu.Lock()
@@ -437,12 +423,6 @@ func (f *Fake) Authorise(authLink string) (code, state string, err error) {
 	f.mu.Unlock()
 	f.RegisterCode(pid, code)
 	return code, q.Get("state"), nil
-}
-
-func (f *Fake) clientIDLocked() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.clientID
 }
 
 // FailTransactions makes the next n transactions calls to a provider answer 500.
@@ -672,7 +652,7 @@ func (f *Fake) handle(r *http.Request) reply {
 		f.fail429[key]--
 		return oauthErr(f.failStatus[key], f.failCode[key])
 	}
-	day := now.In(f.loc).Format(time.DateOnly)
+	day := now.In(f.dayLocation).Format(time.DateOnly)
 	countKey := key + " " + day
 	switch {
 	case acct != nil:
@@ -693,7 +673,7 @@ func (f *Fake) handle(r *http.Request) reply {
 			return oauthErr(http.StatusInternalServerError, "internal_server_error")
 		}
 		return results(map[string]any{
-			"client_id": f.clientID, "credentials_id": fmt.Sprintf("cred-test-%04d", p.generation),
+			"client_id": DefaultClientID, "credentials_id": fmt.Sprintf("cred-test-%04d", p.generation),
 			"consent_status": "Authorised", "consent_created_at": ts(p.consentEnd.Add(-f.consentLife)),
 			"consent_expires_at": ts(p.consentEnd),
 			"scopes":             p.granted(),
@@ -749,7 +729,7 @@ func (f *Fake) byAccess(token string) *provider {
 // authorise is the auth dialog: it approves at once and sends the owner back with a code.
 func (f *Fake) authorise(q url.Values) reply {
 	pid, redirect := q.Get("provider_id"), q.Get("redirect_uri")
-	if pid == "" || redirect == "" || q.Get("client_id") != f.clientID || q.Get("response_type") != "code" {
+	if pid == "" || redirect == "" || q.Get("client_id") != DefaultClientID || q.Get("response_type") != "code" {
 		return oauthErr(http.StatusBadRequest, "invalid_request")
 	}
 	f.seq++
@@ -772,7 +752,7 @@ func (f *Fake) token(r *http.Request, now time.Time) reply {
 		return oauthErr(http.StatusBadRequest, "invalid_request")
 	}
 	form := r.PostForm
-	if form.Get("client_id") != f.clientID || form.Get("client_secret") != f.clientSecret {
+	if form.Get("client_id") != DefaultClientID || form.Get("client_secret") != DefaultClientSecret {
 		return oauthErr(http.StatusUnauthorized, "invalid_client")
 	}
 	var p *provider
