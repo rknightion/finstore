@@ -860,6 +860,54 @@ func (r *recFix) standingOrder(key string, acct *store.Account, nextOff int, amo
 	}
 }
 
+func TestMonthlyCalendarForecast(t *testing.T) {
+	for _, tc := range []struct {
+		name, today, history, status, dates string
+	}{
+		{"fixed", "2023-12-31", "2023-08-30 2023-09-30 2023-10-30 2023-11-30", "due", "2023-12-30 2024-01-30"},
+		{"month end", "2023-12-31", "2023-08-31 2023-09-30 2023-10-31 2023-11-30", "active", "2023-12-31 2024-01-31"},
+		{"short month", "2023-03-01", "2022-11-30 2022-12-30 2023-01-30", "due", "2023-02-28 2023-03-30"},
+		{"leap day", "2024-03-01", "2023-11-30 2023-12-31 2024-01-31", "due", "2024-02-29 2024-03-31"},
+		{"after February", "2024-03-31", "2023-12-30 2024-01-30 2024-02-29", "due", "2024-03-30 2024-04-30"},
+		{"mixed", "2023-12-31", "2023-08-29 2023-09-30 2023-10-30 2023-11-30", "active", "2023-12-31 2024-01-31"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRecFix(t)
+			ctx := context.Background()
+			// Freeze the clock in this clone only, including the 45-day window.
+			_, err := connect(t, r.super).Exec(ctx, fmt.Sprintf(`DO $$
+				DECLARE v record;
+				BEGIN
+				  FOR v IN SELECT * FROM pg_views WHERE schemaname IN ('agent', 'core') AND definition LIKE '%%now()%%' LOOP
+				    EXECUTE format('CREATE OR REPLACE VIEW %%I.%%I AS %%s', v.schemaname, v.viewname,
+				      replace(v.definition, 'now()', 'timestamptz ''%s 12:00 UTC'''));
+				  END LOOP;
+				END $$`, tc.today))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, date := range strings.Fields(tc.history) {
+				r.tx(itx{acct: "cur", key: date, date: date, amt: -2500, desc: "Calendar Co"})
+			}
+			x := one(t, r.recurring(), "Calendar Co")
+			if x.next == nil || x.next.Format(time.DateOnly) != strings.Fields(tc.dates)[0] || x.status != tc.status {
+				t.Errorf("next %v (%s), want %s (%s)", x.next, x.status, strings.Fields(tc.dates)[0], tc.status)
+			}
+			cf, _, err := r.reader().CashFlow(ctx, store.CashFlowParams{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dates []string
+			for _, p := range cf.Upcoming {
+				dates = append(dates, p.Date)
+			}
+			if strings.Join(dates, " ") != tc.dates {
+				t.Errorf("upcoming dates = %v, want %s", dates, tc.dates)
+			}
+		})
+	}
+}
+
 func TestUpcomingPayments(t *testing.T) {
 	r := newRecFix(t)
 	// Standing orders: the bank's own schedule, from today to 45 days ahead, none that disappeared.
