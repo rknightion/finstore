@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -331,6 +332,8 @@ func TestStatusDropsTheHistorySeriesOfASourceWithNoActiveConsent(t *testing.T) {
 	lloyds, monzo := map[string]string{"source": "truelayer:ob-lloyds"}, map[string]string{"source": "monzo"}
 	r.consent("truelayer:ob-lloyds", approved)
 	r.consent("monzo", approved)
+	limitedAt := now.Add(-time.Hour)
+	r.run("truelayer:ob-lloyds", "sync", "partial", new("rate_limited"), limitedAt)
 	r.status()
 	r.want(semconv.MetricConsentHistoryOK, lloyds, 0)
 	r.want(semconv.MetricConsentHistoryOK, monzo, 0)
@@ -362,6 +365,8 @@ func TestStatusDropsTheHistorySeriesOfASourceWithNoActiveConsent(t *testing.T) {
 	if got := r.points(semconv.MetricConsentHistoryOK); got != 0 {
 		t.Errorf("history_ok has %d points, want none", got)
 	}
+	// A configured source's last rate-limit time describes a run, not its current consent.
+	r.want(semconv.MetricSyncLastRateLimitedTime, lloyds, limitedAt.Unix())
 
 	// A new consent that is active reports again.
 	r.consent("truelayer:ob-lloyds", now)
@@ -369,26 +374,52 @@ func TestStatusDropsTheHistorySeriesOfASourceWithNoActiveConsent(t *testing.T) {
 	r.want(semconv.MetricConsentHistoryOK, lloyds, 0)
 }
 
-// A source retired from the configuration keeps its rows, and its last failed run or unanswered
-// connect attempt must not alert for ever: the run and connect-attempt gauges read only the
-// configured sources.
+// A source retired from the configuration keeps its rows, but the job's run and connect-attempt
+// gauges must only report configured sources.
 func TestStatusIgnoresASourceRetiredFromTheConfiguration(t *testing.T) {
 	now := time.Date(2030, 4, 1, 12, 0, 0, 0, time.UTC)
 	r := newStateRig(t, now)
+	const retired = "truelayer:ob-monzo"
+	configuredAttrs, retiredAttrs := map[string]string{"source": "monzo"}, map[string]string{"source": retired}
+	approved, limitedAt := now.Add(-24*time.Hour), now.Add(-2*time.Hour)
+	r.consent("monzo", approved)
+	r.consent(retired, approved)
+	r.run("monzo", "backfill", "ok", nil, approved.Add(time.Minute))
+	r.run("monzo", "hourly", "partial", new("rate_limited"), limitedAt)
 	r.run("monzo", "hourly", "ok", nil, now.Add(-time.Hour))
-	r.run("truelayer:ob-monzo", "sync", "failed", nil, now.Add(-time.Hour))
-	r.attempt("truelayer:ob-monzo", "retired unused", now.Add(-3*time.Hour))
+	r.run(retired, "sync", "failed", new("rate_limited"), now.Add(-time.Hour))
+	r.attempt(retired, "retired unused", now.Add(-3*time.Hour))
 	r.attempt("monzo", "configured unused", now.Add(-3*time.Hour))
 
-	// TrueLayer's Monzo connection has been removed from the configuration.
+	// TrueLayer's Monzo connection has been removed from the configuration before serve starts.
 	r.p.sources = []string{"monzo", "truelayer:ob-lloyds"}
 	r.status()
 	r.want(semconv.MetricSyncLastRunOK, map[string]string{"source": "monzo", "kind": "hourly"}, 1)
-	if _, ok := r.gauge(semconv.MetricSyncLastRunOK, map[string]string{"source": "truelayer:ob-monzo", "kind": "sync"}); ok {
+	if _, ok := r.gauge(semconv.MetricSyncLastRunOK, map[string]string{"source": retired, "kind": "sync"}); ok {
 		t.Error("a retired source still publishes last_run.ok, so Sync Run Not OK fires for ever")
 	}
-	r.want(semconv.MetricConnectUnanswered, map[string]string{"source": "monzo"}, 1)
-	if _, ok := r.gauge(semconv.MetricConnectUnanswered, map[string]string{"source": "truelayer:ob-monzo"}); ok {
+	r.want(semconv.MetricConnectUnanswered, configuredAttrs, 1)
+	if _, ok := r.gauge(semconv.MetricConnectUnanswered, retiredAttrs); ok {
 		t.Error("a retired source still publishes connect.unanswered")
+	}
+	r.want(semconv.MetricConsentHistoryOK, configuredAttrs, 1)
+	if _, ok := r.gauge(semconv.MetricConsentHistoryOK, retiredAttrs); ok {
+		t.Error("a retired source still publishes history_ok")
+	}
+	r.want(semconv.MetricSyncLastRateLimitedTime, configuredAttrs, limitedAt.Unix())
+	if _, ok := r.gauge(semconv.MetricSyncLastRateLimitedTime, retiredAttrs); ok {
+		t.Error("a retired source still publishes last_rate_limited.time")
+	}
+
+	// The historical SQL view still reports the retired source's consent and run outcome.
+	rows, err := store.SyncStatus(context.Background(), r.st.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(row store.SyncStatusRow) bool {
+		return row.Source == retired && row.ConsentState != nil && *row.ConsentState == store.ConsentActive &&
+			row.LastRunOutcome != nil && *row.LastRunOutcome == "failed"
+	}) {
+		t.Error("sync_status does not show the retired source's active consent and failed run")
 	}
 }
