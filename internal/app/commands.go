@@ -460,6 +460,14 @@ func accountList(ctx context.Context, e Env, t cliTelemetry) int {
 	return ExitOK
 }
 
+func requireAccountBySlug(ctx context.Context, core store.Core, slug string) (store.Account, error) {
+	account, err := core.GetAccountBySlug(ctx, slug)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Account{}, fmt.Errorf("no account has the slug %q", slug)
+	}
+	return account, err
+}
+
 // AcceptDifference records that an account's current balance difference is known and accepted.
 func AcceptDifference(ctx context.Context, e Env, slug, reason string) int {
 	return e.withTelemetry(ctx, "account accept-difference", func(ctx context.Context, t cliTelemetry) int {
@@ -477,10 +485,8 @@ func acceptDifference(ctx context.Context, e Env, t cliTelemetry, slug, reason s
 		if err != nil {
 			return err
 		}
-		account, err := core.GetAccountBySlug(ctx, slug)
-		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("no account has the slug %q", slug)
-		} else if err != nil {
+		account, err := requireAccountBySlug(ctx, core, slug)
+		if err != nil {
 			return err
 		}
 		if account.Feed != feedAPI {
@@ -534,10 +540,8 @@ func acceptGap(ctx context.Context, e Env, t cliTelemetry, slug string, after, b
 		if err != nil {
 			return err
 		}
-		account, err := core.GetAccountBySlug(ctx, slug)
-		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("no account has the slug %q", slug)
-		} else if err != nil {
+		account, err := requireAccountBySlug(ctx, core, slug)
+		if err != nil {
 			return err
 		}
 		if account.Feed == feedAPI {
@@ -595,10 +599,8 @@ func accountEnd(ctx context.Context, e Env, t cliTelemetry, slug string, lastDat
 		if err != nil {
 			return err
 		}
-		account, err := core.GetAccountBySlug(ctx, slug)
-		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("no account has the slug %q", slug)
-		} else if err != nil {
+		account, err := requireAccountBySlug(ctx, core, slug)
+		if err != nil {
 			return err
 		}
 		if account.Type == typePlatform {

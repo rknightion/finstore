@@ -139,10 +139,7 @@ func checkScopeAccount(ctx context.Context, tx pgx.Tx, slug string) error {
 	if err != nil {
 		return err
 	}
-	acc, err := core.GetAccountBySlug(ctx, slug)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("no account has the slug %q", slug)
-	}
+	acc, err := requireAccountBySlug(ctx, core, slug)
 	if err != nil {
 		return err
 	}
