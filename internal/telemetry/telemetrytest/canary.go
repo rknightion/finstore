@@ -45,26 +45,10 @@ func AssertNoCanaryLeaks(t testing.TB, findings []CanaryFinding) {
 	}
 }
 
-// SpanCheckOption configures CheckSpanStubs and CheckSink span inspection.
-type SpanCheckOption func(*spanCheckConfig)
-
-type spanCheckConfig struct {
-	checkAllowList bool
-}
-
-// WithoutSpanAllowList disables checking that every span attribute key is on
-// semconv.IsSpanAttribute and that url.full carries no query, fragment or
-// credentials. Use it only when a test deliberately inspects spans that carry
-// non-allow-listed keys unrelated to the canary check.
-func WithoutSpanAllowList() SpanCheckOption {
-	return func(c *spanCheckConfig) { c.checkAllowList = false }
-}
-
 // SinkCheckOption configures CheckSink.
 type SinkCheckOption func(*sinkCheckConfig)
 
 type sinkCheckConfig struct {
-	span           spanCheckConfig
 	requireSpans   bool
 	requireLogs    bool
 	requireMetrics bool
@@ -83,15 +67,6 @@ func RequireLogs() SinkCheckOption {
 // RequireMetrics makes CheckSink fail when the sink received no metric data points.
 func RequireMetrics() SinkCheckOption {
 	return func(c *sinkCheckConfig) { c.requireMetrics = true }
-}
-
-// WithSpanOptions applies SpanCheckOptions to CheckSink's span inspection.
-func WithSpanOptions(opts ...SpanCheckOption) SinkCheckOption {
-	return func(c *sinkCheckConfig) {
-		for _, o := range opts {
-			o(&c.span)
-		}
-	}
 }
 
 func validateCanaries(canaries []string) []CanaryFinding {
@@ -193,10 +168,7 @@ func isBareURLString(s string) bool {
 	return err == nil && u.User == nil
 }
 
-func checkSpanAttrKey(findings *[]CanaryFinding, spanName, key string, vals []string, checkAllowList bool) {
-	if !checkAllowList {
-		return
-	}
+func checkSpanAttrKey(findings *[]CanaryFinding, spanName, key string, vals []string) {
 	if !semconv.IsSpanAttribute(key) {
 		*findings = append(*findings, CanaryFinding{
 			Surface: "span.attr_disallowed",
@@ -217,14 +189,10 @@ func checkSpanAttrKey(findings *[]CanaryFinding, spanName, key string, vals []st
 
 // CheckSpanStubs inspects every in-memory span's name, status description,
 // attributes, events, links, resource and instrumentation scope for canary
-// leaks and (unless WithoutSpanAllowList is passed) span allow-list violations.
-// Passing zero spans is reported as a finding so a disabled tracer cannot pass
-// a privacy test vacuously.
-func CheckSpanStubs(spans tracetest.SpanStubs, canaries []string, opts ...SpanCheckOption) []CanaryFinding {
-	cfg := spanCheckConfig{checkAllowList: true}
-	for _, o := range opts {
-		o(&cfg)
-	}
+// leaks. It also checks span and link attributes for allow-list violations
+// and unsafe url.full values. Passing zero spans is reported as a finding
+// so a disabled tracer cannot pass a privacy test vacuously.
+func CheckSpanStubs(spans tracetest.SpanStubs, canaries []string) []CanaryFinding {
 	findings := validateCanaries(canaries)
 	if len(findings) > 0 {
 		return findings
@@ -240,7 +208,7 @@ func CheckSpanStubs(spans tracetest.SpanStubs, canaries []string, opts ...SpanCh
 		for _, kv := range s.Attributes {
 			key := string(kv.Key)
 			vals := attrValues(kv.Value)
-			checkSpanAttrKey(&findings, s.Name, key, vals, cfg.checkAllowList)
+			checkSpanAttrKey(&findings, s.Name, key, vals)
 			scanText(&findings, "span.attr_key", fmt.Sprintf("span %q attribute key", s.Name), key, canaries)
 			for _, v := range vals {
 				scanText(&findings, "span.attr", fmt.Sprintf("span %q attribute %q", s.Name, key), v, canaries)
@@ -260,7 +228,7 @@ func CheckSpanStubs(spans tracetest.SpanStubs, canaries []string, opts ...SpanCh
 			for _, kv := range l.Attributes {
 				key := string(kv.Key)
 				vals := attrValues(kv.Value)
-				checkSpanAttrKey(&findings, s.Name, key, vals, cfg.checkAllowList)
+				checkSpanAttrKey(&findings, s.Name, key, vals)
 				scanText(&findings, "span.link", fmt.Sprintf("span %q link attribute key", s.Name), key, canaries)
 				for _, v := range vals {
 					scanText(&findings, "span.link", fmt.Sprintf("span %q link attribute %q", s.Name, key), v, canaries)
@@ -687,9 +655,10 @@ func scanPBExemplars(findings *[]CanaryFinding, metricName string, exemplars []*
 
 // CheckSink inspects every OTLP export request received by sink: decoded
 // traces (including events, links, status, attributes, resource and scope),
-// decoded logs, decoded metrics, and the raw OTLP wire bytes.
+// decoded logs, decoded metrics, and the raw OTLP wire bytes. It also checks
+// span and link attributes for allow-list violations and unsafe url.full values.
 func CheckSink(sink *Sink, canaries []string, opts ...SinkCheckOption) []CanaryFinding {
-	cfg := sinkCheckConfig{span: spanCheckConfig{checkAllowList: true}}
+	var cfg sinkCheckConfig
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -733,7 +702,7 @@ func CheckSink(sink *Sink, canaries []string, opts ...SinkCheckOption) []CanaryF
 						for _, kv := range sp.GetAttributes() {
 							key := kv.GetKey()
 							vals := pbValues(kv.GetValue())
-							checkSpanAttrKey(&findings, sp.GetName(), key, vals, cfg.span.checkAllowList)
+							checkSpanAttrKey(&findings, sp.GetName(), key, vals)
 							scanText(&findings, "span.attr_key", fmt.Sprintf("span %q attribute key", sp.GetName()), key, canaries)
 							for _, v := range vals {
 								scanText(&findings, "span.attr", fmt.Sprintf("span %q attribute %q", sp.GetName(), key), v, canaries)
@@ -747,7 +716,7 @@ func CheckSink(sink *Sink, canaries []string, opts ...SinkCheckOption) []CanaryF
 							for _, kv := range l.GetAttributes() {
 								key := kv.GetKey()
 								vals := pbValues(kv.GetValue())
-								checkSpanAttrKey(&findings, sp.GetName(), key, vals, cfg.span.checkAllowList)
+								checkSpanAttrKey(&findings, sp.GetName(), key, vals)
 								scanText(&findings, "span.link", fmt.Sprintf("span %q link attribute key", sp.GetName()), key, canaries)
 								for _, v := range vals {
 									scanText(&findings, "span.link", fmt.Sprintf("span %q link attribute %q", sp.GetName(), key), v, canaries)
