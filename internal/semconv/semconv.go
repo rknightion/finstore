@@ -190,9 +190,6 @@ var logFields = []string{
 	LogCount, LogPages, LogRows, LogState, LogTool, LogClient, LogPeer, LogTruncated, LogArgs, LogSQL, LogStack,
 }
 
-// LogFields returns the log field keys a log line may carry.
-func LogFields() []string { return slices.Clone(logFields) }
-
 // IsLogField reports whether key is an allowed log field.
 func IsLogField(key string) bool { return slices.Contains(logFields, key) }
 
