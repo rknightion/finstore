@@ -20,8 +20,7 @@ import (
 )
 
 const (
-	// DefaultClientID and DefaultClientSecret are the client credentials the
-	// fake accepts unless WithClientCredentials replaces them.
+	// DefaultClientID and DefaultClientSecret are the synthetic client credentials the fake accepts.
 	DefaultClientID     = "client_test_0001"
 	DefaultClientSecret = "secret_test_0001"
 
@@ -101,12 +100,6 @@ type Option func(*Fake)
 // WithClock sets the time source. Advance adds to whatever it returns.
 func WithClock(now func() time.Time) Option { return func(f *Fake) { f.base = now } }
 
-// WithClientCredentials sets the client id and secret the token endpoint
-// accepts.
-func WithClientCredentials(id, secret string) Option {
-	return func(f *Fake) { f.clientID, f.clientSecret = id, secret }
-}
-
 // WithWindowSeconds sets how long after a token is issued any range is
 // served. The default is 300.
 func WithWindowSeconds(n int) Option {
@@ -117,11 +110,9 @@ func WithWindowSeconds(n int) Option {
 type Fake struct {
 	mu sync.Mutex
 
-	base         func() time.Time
-	offset       time.Duration
-	clientID     string
-	clientSecret string
-	window       time.Duration
+	base   func() time.Time
+	offset time.Duration
+	window time.Duration
 
 	accounts []Account
 	txs      []*Transaction
@@ -155,16 +146,14 @@ type Fake struct {
 func New(opts ...Option) *Fake {
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	f := &Fake{
-		base:         func() time.Time { return start },
-		clientID:     DefaultClientID,
-		clientSecret: DefaultClientSecret,
-		window:       300 * time.Second,
-		pots:         map[string][]*Pot{},
-		balances:     map[string]int64{},
-		codes:        map[string]bool{},
-		limited:      map[string]int{},
-		nonJSON:      map[string]int{},
-		counts:       map[string]int{},
+		base:     func() time.Time { return start },
+		window:   300 * time.Second,
+		pots:     map[string][]*Pot{},
+		balances: map[string]int64{},
+		codes:    map[string]bool{},
+		limited:  map[string]int{},
+		nonJSON:  map[string]int{},
+		counts:   map[string]int{},
 	}
 	for _, o := range opts {
 		o(f)
@@ -499,7 +488,7 @@ func (f *Fake) handle(r *http.Request) reply {
 	}
 	if path == "/ping/whoami" {
 		return reply{status: http.StatusOK, body: map[string]any{
-			"authenticated": true, "client_id": f.clientID, "user_id": userID,
+			"authenticated": true, "client_id": DefaultClientID, "user_id": userID,
 		}}
 	}
 	if !f.approved {
@@ -530,7 +519,7 @@ func (f *Fake) token(r *http.Request, now time.Time) reply {
 		return tokenErr(http.StatusBadRequest, "invalid_request")
 	}
 	form := r.PostForm
-	if form.Get("client_id") != f.clientID || form.Get("client_secret") != f.clientSecret {
+	if form.Get("client_id") != DefaultClientID || form.Get("client_secret") != DefaultClientSecret {
 		return tokenErr(http.StatusUnauthorized, "invalid_client")
 	}
 	keepApproval := false
@@ -560,7 +549,7 @@ func (f *Fake) token(r *http.Request, now time.Time) reply {
 	}
 	return reply{status: http.StatusOK, body: map[string]any{
 		"access_token":  f.access,
-		"client_id":     f.clientID,
+		"client_id":     DefaultClientID,
 		"expires_in":    21600,
 		"refresh_token": f.refresh,
 		"token_type":    "Bearer",
