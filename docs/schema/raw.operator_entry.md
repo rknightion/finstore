@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # raw.operator_entry
 
 ## Columns

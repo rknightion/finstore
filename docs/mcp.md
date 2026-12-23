@@ -1,5 +1,7 @@
 ---
 description: "Serve finstore to AI agents over MCP: enabling /mcp, the Tailscale app capability that gates it, client setup and the audit trail each call leaves."
+kind: guide
+reader: operator
 ---
 
 # MCP server

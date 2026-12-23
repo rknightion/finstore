@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the docs
+        uses: rknightion/.github/.github/actions/docs-check@00c7da1ee27cfff6f8b8bf63bb4cec91a99414b1 # v1.63.0
       # This job runs the tests, so it owns the Go build cache and is the only one that saves it, at
       # most once a day on main. Pull requests restore it. The action adds -count=1 to GOFLAGS, and
       # -mod=readonly while GOFLAGS is unset.

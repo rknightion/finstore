@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # agent.direct_debits
 
 ## Description

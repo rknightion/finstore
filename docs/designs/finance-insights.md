@@ -1,4 +1,13 @@
+---
+description: "Find out how payees, recurring payments and cash flow were designed, and what changed from the first proposal."
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Payees, recurring payments and cash flow in finstore
+
+This page records the design of payees, recurring payments and cash flow in finstore. For how it works today, see [Insight views and corrections](../insight-views.md).
 
 *   **Author:** finstore maintainers
 *   **Status:** Implemented

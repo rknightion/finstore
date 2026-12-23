@@ -1,5 +1,7 @@
 ---
 description: "What finstore stores, who can read it and what leaves the service: access control, read-only bank access, database roles, telemetry and backups."
+kind: explanation
+reader: operator
 ---
 
 # Security and privacy

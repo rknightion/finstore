@@ -1,5 +1,7 @@
 ---
 description: "Read finstore data with SQL: the finstore_agent and finstore_mcp roles, the coverage view to check first, source records and the investment views."
+kind: reference
+reader: user
 ---
 
 # Querying the data

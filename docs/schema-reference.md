@@ -1,5 +1,7 @@
 ---
 description: "Reference for the agent views you query with SQL and the raw tables they link to, with columns, types, comments and diagrams."
+kind: reference
+reader: user
 ---
 
 # Schema reference

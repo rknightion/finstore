@@ -153,6 +153,12 @@ schema-docs dest="docs/schema":
     # The server version string names the build and platform; keep only the major version.
     sed -E 's/"database_version": "[^"]*"/"database_version": "PostgreSQL 18"/' {{ quote(dest) }}/schema.json > "$work/schema.json"
     mv "$work/schema.json" {{ quote(dest) }}/schema.json
+    # The published pages (the agent views and raw tables) state their page kind and reader for the
+    # docs site; docs.toml keeps the rest of the schema pages off the site.
+    for page in {{ quote(dest) }}/agent.*.md {{ quote(dest) }}/raw.*.md; do
+        { printf -- '---\nkind: reference\nreader: user\n---\n\n'; cat "$page"; } > "$work/page.md"
+        cat "$work/page.md" > "$page"
+    done
     echo "schema docs written to {{ dest }}"
 
 # Fail if docs/schema differs from what the current migrations and views produce. Needs the PostgreSQL 18 server binaries.

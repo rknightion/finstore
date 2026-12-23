@@ -1,4 +1,13 @@
+---
+description: "Find out how pension and investment data support was designed, and what changed from the first proposal."
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Pension and investment data in finstore
+
+This page records the design of pension and investment data in finstore. For how it works today, see [Importing pension and investment files](../investment-accounts.md).
 
 *   **Author:** finstore maintainers
 *   **Status:** Implemented

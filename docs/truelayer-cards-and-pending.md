@@ -1,5 +1,7 @@
 ---
 description: "How finstore stores TrueLayer pending transactions, Lloyds credit cards, standing orders and direct debits, and what to do about card clashes."
+kind: explanation
+reader: operator
 ---
 
 # TrueLayer pending transactions, cards and mandates

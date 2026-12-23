@@ -1,5 +1,7 @@
 ---
 description: "The metrics, spans and logs finstore exports over OTLP, what each attribute means, and the alerts worth setting on them."
+kind: reference
+reader: operator
 ---
 
 # Telemetry

@@ -1,5 +1,7 @@
 ---
 description: "Import pension and investment files: platform and child accounts, Aviva captures, Fidelity CSVs, Freetrade activity statements and annual statement PDFs."
+kind: reference
+reader: operator
 ---
 
 # Importing pension and investment files

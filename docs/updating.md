@@ -1,5 +1,7 @@
 ---
 description: "Update finstore safely: verify the new image against your real history, run bootstrap, migrate and renormalise in order, and roll back from a dump."
+kind: guide
+reader: operator
 ---
 
 # Updating

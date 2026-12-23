@@ -1,5 +1,7 @@
 ---
 description: "Connect Lloyds and Monzo standing orders and direct debits through TrueLayer Open Banking: scopes, syncs, rate limits and reconnecting."
+kind: guide
+reader: operator
 ---
 
 # Connecting through TrueLayer
@@ -50,7 +52,7 @@ come after every ledger read of a run, and nothing a bank answers to one of them
 outcome or ends a consent: a refusal (401, 403, `access_denied`) is only counted, a 403 `sca_exceeded` (a bank that answers the read only shortly after you authenticate; Monzo does this for `/info`, so its identity is refreshed only at a connect) is counted `sca_required` and logged at info level, a 429 stops the
 run's remaining optional reads, and a bank that says an endpoint is unsupported (501, or the codes
 `endpoint_not_supported` and `not_supported`) is logged at info level. Each is counted by
-`finstore.truelayer.optional_reads` (see [Telemetry](security-and-privacy.md#telemetry)).
+`finstore.truelayer.optional_reads` (see [Telemetry](telemetry.md#metrics)).
 
 To turn them on, create a TrueLayer Data API client with the redirect URI
 `<FINSTORE_PUBLIC_URL>/callback/truelayer` and set `FINSTORE_TRUELAYER_CLIENT_ID` and

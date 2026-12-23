@@ -19,7 +19,6 @@ keywords = [
     "opentelemetry",
 ]
 exclude = [
-    "designs/**",
     "schema/README.md",
     "schema/core.*.md",
     "schema/secret.*.md",
@@ -109,6 +108,12 @@ exclude = [
     { "raw.fetch" = "schema/raw.fetch.md" },
     { "raw.fetch_complete" = "schema/raw.fetch_complete.md" },
     { "raw.import_file" = "schema/raw.import_file.md" },
+]
+
+[[site.nav]]
+"Design records" = [
+    { "Payees, recurring payments and cash flow" = "designs/finance-insights.md" },
+    { "Pension and investment data" = "designs/pension-data.md" },
 ]
 
 [assets]
