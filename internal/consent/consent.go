@@ -55,10 +55,10 @@ const (
 	endReasonExpired  = "expected_expiry_passed"
 )
 
-// States lists every consent state, for the state metric.
+// States lists every consent state in gauge recording order.
 func States() []string {
-	return []string{store.ConsentAwaitingApproval, store.ConsentActive, store.ConsentReplaced,
-		store.ConsentLost, store.ConsentExpired}
+	return []string{store.ConsentAwaitingApproval, store.ConsentActive, store.ConsentLost,
+		store.ConsentExpired, store.ConsentReplaced}
 }
 
 // ErrAttemptRefused is returned when a presented state value matches no attempt that is unused and
