@@ -13,16 +13,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rknightion/finstore/internal/consent"
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/telemetry"
 	"github.com/rknightion/finstore/internal/truelayer"
 	"github.com/rknightion/finstore/internal/workday"
 )
-
-// consentStates is every state the consent gauge reports, so a state the consent has left reads 0
-// and not "no data".
-var consentStates = []string{"awaiting_approval", "active", "lost", "expired", "replaced"}
 
 // dumpStatus is the file deploy/finstore-dump.sh writes after a good dump.
 type dumpStatus struct {
@@ -153,7 +150,7 @@ func (p *statusPublisher) run(ctx context.Context) error {
 		if s.ConsentState == nil {
 			continue
 		}
-		p.m.ConsentState(ctx, s.Source, *s.ConsentState, consentStates)
+		p.m.ConsentState(ctx, s.Source, *s.ConsentState, consent.States())
 		if s.ExpectedExpiryAt != nil {
 			p.m.ConsentExpiry(ctx, s.Source, *s.ExpectedExpiryAt)
 		}
