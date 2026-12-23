@@ -2,9 +2,12 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rknightion/finstore/internal/store"
 )
 
 // A standing order evidence series is left out of agent.upcoming_payments only where a live row of
@@ -42,6 +45,43 @@ func TestUpcomingStandingOrderSeriesCoverage(t *testing.T) {
 	}
 	if got["Orphan Co"] != 2 {
 		t.Errorf("Orphan Co has %d upcoming rows, want 2 (no live standing order on its account)", got["Orphan Co"])
+	}
+}
+
+// CashFlow reads agent.upcoming_payments. Only an order shown on the series' account
+// replaces the projection. The quarterly series has just one payment in the window.
+func TestCashFlowStandingOrderWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		next          int
+		gone          bool
+		wantAmounts   []int64
+	}{
+		{"stale", "cur", -1, false, []int64{2500}},
+		{"today", "cur", 0, false, []int64{1000}},
+		{"disappeared", "cur", 5, true, []int64{2500}},
+		{"other account", "sav", 5, false, []int64{1000, 2500}},
+		{"last day", "cur", 45, false, []int64{1000}},
+		{"beyond horizon", "cur", 46, false, []int64{2500}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRecFix(t)
+			r.put(rs{name: "Quarter Co", acct: "cur", amts: flat(2500, 4), offs: steps(4, 90, -80), detail: md("series_id", "so_quarter")})
+			acct := r.acct[tc.account]
+			r.standingOrder("quarter", &acct, tc.next, 1000, tc.gone)
+
+			cf, truncated, err := r.reader().CashFlow(t.Context(), store.CashFlowParams{})
+			if err != nil || truncated {
+				t.Fatalf("CashFlow: %v, truncated = %t", err, truncated)
+			}
+			var amounts []int64
+			for _, p := range cf.Upcoming {
+				amounts = append(amounts, p.AmountMinor)
+			}
+			if !slices.Equal(amounts, tc.wantAmounts) {
+				t.Errorf("upcoming amounts = %v, want %v", amounts, tc.wantAmounts)
+			}
+		})
 	}
 }
 
