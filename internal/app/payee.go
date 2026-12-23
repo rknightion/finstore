@@ -123,11 +123,7 @@ func writeEntry(ctx context.Context, e Env, command, requires, kind string, payl
 					return err
 				}
 			}
-			if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{Kind: kind, Payload: body, EnteredAt: e.now()}); err != nil {
-				return err
-			}
-			_, err := l.CatchUp(ctx, tx, store.SchemaCore)
-			return err
+			return appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{Kind: kind, Payload: body, EnteredAt: e.now()})
 		})
 		if err != nil {
 			return e.fail(err)
@@ -196,10 +192,7 @@ func writePayeeRule(ctx context.Context, e Env, command string, rule ledger.Paye
 			if err != nil {
 				return err
 			}
-			if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{Kind: ledger.EntryPayeeRule, Payload: body, EnteredAt: e.now()}); err != nil {
-				return err
-			}
-			if _, err := l.CatchUp(ctx, tx, store.SchemaCore); err != nil {
+			if err := appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{Kind: ledger.EntryPayeeRule, Payload: body, EnteredAt: e.now()}); err != nil {
 				return err
 			}
 			state, err = store.EffectivePayeeState(ctx, tx, rule.PayeeKey)

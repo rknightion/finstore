@@ -61,10 +61,7 @@ func writeTxnClass(ctx context.Context, e Env, command string, p ledger.TxnClass
 			} else if status == "declined" && p.FlowClass != nil {
 				return errors.New("--id is a declined transaction, which is not classified")
 			}
-			if _, err := store.InsertOperatorEntry(ctx, tx, store.OperatorEntry{Kind: ledger.EntryTxnClass, Payload: body, EnteredAt: e.now()}); err != nil {
-				return err
-			}
-			if _, err := l.CatchUp(ctx, tx, store.SchemaCore); err != nil {
+			if err := appendAndProjectOperatorEntry(ctx, tx, l, store.OperatorEntry{Kind: ledger.EntryTxnClass, Payload: body, EnteredAt: e.now()}); err != nil {
 				return err
 			}
 			if p.FlowClass == nil {
