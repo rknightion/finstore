@@ -22,7 +22,7 @@ This page lists every `finstore` command. Run them in the container, for example
 | `finstore payee list [--query T] [--limit N]`, `finstore payee show --key K` | app | Reads `agent.payees` and prints, to standard output only, `list` one row per payee and currency (default 50 rows, `--query` a case-insensitive part of the name) and `show` the keys, name variants, rules with their status and recurring series of the payee that `--key` belongs to. Writes nothing |
 | `finstore txn class --id U --class C [--employer]`, `finstore txn clear --id U` | app | Sets the flow class of one transaction, or removes it, as a `txn_class` entry (the id is the one `agent.transactions` shows). The entry is checked before anything is written. An id no transaction has, or a declined transaction, is refused without repeating the id; `clear` also takes the id of a transaction that has gone, while an override for it is stored. `--employer` only with `--class income`. The override applies after the pot, Flex, held-account and pairing rules and before the payee's class setting, in either direction; when one of those four rules classifies the transaction the command still writes the entry and prints a note that the override will not apply |
 | `finstore category name --category C --name N`, `finstore category clear --category C` | app | Names a category, or removes its name, as a `category_name` entry |
-| `finstore import` | app | Imports one statement from standard input |
+| `finstore import` | app | Imports one statement or investment file from standard input |
 | `finstore load-capture --dir PATH [--dir PATH]...` | app | Loads API responses captured before the service existed. Loading twice loads once, and a capture older than what is already held never replaces newer data. A capture loaded while it was still running, then loaded again once it has finished, gets the completion of a finished fetch whose pages it already holds, without storing them again |
 | `finstore renormalise [--verify]` | owner | Rebuilds `core` from `raw`. With `--verify` it swaps nothing: exit 0 when the rebuilt copy equals the live one, 4 when it differs, listing table, key, column and kind of difference. Either way it first normalises any stored rows the live record has not caught up with, unless the live record was built by another normaliser revision: that one is left as it is, and the rows still waiting show as differences |
 | `finstore coverage [--json]` | app | Prints the coverage view |
@@ -32,7 +32,7 @@ This page lists every `finstore` command. Run them in the container, for example
 Every writer takes one database lock for the whole of "store the raw rows, then normalise them", so
 commands are safe to run while the service is running: they wait their turn.
 
-`finstore help` prints the list of commands. `finstore import` also takes `--name`, the file's name, which is kept for reference.
+`finstore help` prints the list of commands, and `--help` or `-h` on any command prints its usage without reading configuration. `finstore import` also takes `--name`, the file's name, which is kept for reference.
 
 ## Exit codes
 

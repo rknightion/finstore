@@ -8,7 +8,7 @@ reader: operator
 
 This page lists every setting. finstore is configured by environment variables only: there is no configuration file. The deployment example in [`deploy/`](https://github.com/rknightion/finstore/tree/main/deploy) has an env file for each container.
 
-A variable that is set must be valid for every command, so a bad value stops even a command that does not use it. A variable set to blank text counts as unset. A command that lacks a variable it needs stops at once and names the variable, never its value.
+A variable that is set must be valid for every command except `help` and `version` (and `--help` or `-h`), so a bad value stops even a command that does not use it. A variable set to blank text counts as unset. A command that lacks a variable it needs stops at once and names the variable, never its value.
 
 ## Required settings
 

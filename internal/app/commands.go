@@ -68,6 +68,13 @@ const (
 	rejectionRepeated = "rejected_before"
 )
 
+// fileFormats is the registry of bank statement import formats: one line per format, the format
+// name to its normaliser.
+var fileFormats = map[string]ledger.FileNormaliser{
+	FormatHalifaxPDF: importer.Normaliser{},
+	FormatManualCSV:  importer.Normaliser{},
+}
+
 // investmentFormats is the registry of investment import formats: one line per format, the format
 // name to its normaliser. An importer package adds its formats here and nowhere else; NewLedger
 // registers them and `finstore import` accepts them.
@@ -193,10 +200,7 @@ func NewLedger(loc *time.Location, log *slog.Logger, tr trace.Tracer) *ledger.Le
 			truelayer.Source(truelayer.ConnLloyds): truelayer.Normaliser{Connection: truelayer.ConnLloyds},
 			truelayer.Source(truelayer.ConnMonzo):  truelayer.Normaliser{Connection: truelayer.ConnMonzo},
 		},
-		map[string]ledger.FileNormaliser{
-			FormatHalifaxPDF: importer.Normaliser{},
-			FormatManualCSV:  importer.Normaliser{},
-		},
+		fileFormats,
 		loc, log, tr, ledger.WithInvestmentNormalisers(investmentFormats))
 }
 
@@ -629,8 +633,10 @@ func Import(ctx context.Context, e Env, slug, format, name string) int {
 }
 
 func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, name string) int {
-	if _, investment := investmentFormats[format]; !investment && format != FormatHalifaxPDF && format != FormatManualCSV {
-		return e.fail(fmt.Errorf("--format must be one of %s", strings.Join(importFormats(), ", ")))
+	_, statementFormat := fileFormats[format]
+	_, investmentFormat := investmentFormats[format]
+	if !statementFormat && !investmentFormat {
+		return e.fail(fmt.Errorf("--format must be one of %s", strings.Join(ImportFormats(), ", ")))
 	}
 	body, err := io.ReadAll(io.LimitReader(e.Stdin, maxImportLen+1))
 	if err != nil {
@@ -732,9 +738,9 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 	return code
 }
 
-// importFormats lists every format `finstore import` takes, in order.
-func importFormats() []string {
-	formats := append([]string{FormatHalifaxPDF, FormatManualCSV}, slices.Collect(maps.Keys(investmentFormats))...)
+// ImportFormats lists every registered format `finstore import` accepts, in order.
+func ImportFormats() []string {
+	formats := append(slices.Collect(maps.Keys(fileFormats)), slices.Collect(maps.Keys(investmentFormats))...)
 	slices.Sort(formats)
 	return formats
 }
