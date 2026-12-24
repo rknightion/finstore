@@ -40,7 +40,7 @@ func newToolFixture(t *testing.T, txns []fixtureTxn) toolFixture {
 	pot := monzoAccount("pot-one", "pot_t1", "pot", &current)
 	euro := testAccount("euro-card", "credit_card", "file")
 	euro.Source, euro.Currency, euro.Closed = "import:made-up", "EUR", true
-	euro.EndedOn = ptr(time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC))
+	euro.EndedOn = new(time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC))
 	accounts := map[string]store.Account{current.Slug: current, pot.Slug: pot, euro.Slug: euro}
 	for _, a := range accounts {
 		if err := core.UpsertAccount(ctx, a); err != nil {
@@ -315,10 +315,10 @@ func TestSearchTransactions(t *testing.T) {
 	check("direction in", store.SearchParams{Direction: "in"}, "Refund", "Salary", "Old refund")
 	check("direction out and an account", store.SearchParams{Direction: "out", Accounts: []string{"euro-card"}}, "Cafe abroad")
 	// Signed minor units as stored, inclusive.
-	check("min and max amount", store.SearchParams{MinAmount: ptr(int64(-1000)), MaxAmount: ptr(int64(-500))},
+	check("min and max amount", store.SearchParams{MinAmount: new(int64(-1000)), MaxAmount: new(int64(-500))},
 		"Unlabelled", "Top up", "Cafe abroad", "Declined shop", "Coffee 1000 organic")
-	check("min amount only", store.SearchParams{MinAmount: ptr(int64(1000))}, "Salary")
-	check("filters combine", store.SearchParams{Category: "eating_out", Direction: "out", From: "2026-03-14", MaxAmount: ptr(int64(-305))},
+	check("min amount only", store.SearchParams{MinAmount: new(int64(1000))}, "Salary")
+	check("filters combine", store.SearchParams{Category: "eating_out", Direction: "out", From: "2026-03-14", MaxAmount: new(int64(-305))},
 		"Cafe abroad", "teaxtime")
 
 	// limit: truncated only when more rows matched.
@@ -417,10 +417,10 @@ func TestSpendingSummary(t *testing.T) {
 	// Declined rows and the pot transfer are left out; largest total first.
 	check("by category", store.SummaryParams{GroupBy: store.GroupCategory},
 		g("groceries", "GBP", 7500, 3), g("eating_out", "GBP", 2860, 4), g("eating_out", "EUR", 700, 1), g(store.NoneKey, "GBP", 500, 1))
-	check("pot transfers kept on request", store.SummaryParams{GroupBy: store.GroupCategory, ExcludePotTransfers: ptr(false)},
+	check("pot transfers kept on request", store.SummaryParams{GroupBy: store.GroupCategory, ExcludePotTransfers: new(false)},
 		g("savings", "GBP", 10000, 1), g("groceries", "GBP", 7500, 3), g("eating_out", "GBP", 2860, 4),
 		g("eating_out", "EUR", 700, 1), g(store.NoneKey, "GBP", 500, 1))
-	check("pot transfers excluded explicitly", store.SummaryParams{GroupBy: store.GroupCategory, ExcludePotTransfers: ptr(true)},
+	check("pot transfers excluded explicitly", store.SummaryParams{GroupBy: store.GroupCategory, ExcludePotTransfers: new(true)},
 		g("groceries", "GBP", 7500, 3), g("eating_out", "GBP", 2860, 4), g("eating_out", "EUR", 700, 1), g(store.NoneKey, "GBP", 500, 1))
 	check("money in", store.SummaryParams{GroupBy: store.GroupCategory, Direction: store.DirectionIn},
 		g("income", "GBP", 20000, 1), g("groceries", "GBP", 250, 2))

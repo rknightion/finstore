@@ -111,16 +111,16 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	}
 	check("pots excluded by default", byAccount(func(*store.SummaryParams) {}),
 		g("cur", "GBP", 2200, 4), g("cur", "EUR", 1500, 1))
-	check("pots excluded explicitly", byAccount(func(s *store.SummaryParams) { s.ExcludePotTransfers = ptr(true) }),
+	check("pots excluded explicitly", byAccount(func(s *store.SummaryParams) { s.ExcludePotTransfers = new(true) }),
 		g("cur", "GBP", 2200, 4), g("cur", "EUR", 1500, 1))
-	check("pots added", byAccount(func(s *store.SummaryParams) { s.ExcludePotTransfers = ptr(false) }),
+	check("pots added", byAccount(func(s *store.SummaryParams) { s.ExcludePotTransfers = new(false) }),
 		g("cur", "GBP", 4200, 5), g("cur", "EUR", 1500, 1))
 	check("false is ignored with flow_classes", byAccount(func(s *store.SummaryParams) {
-		s.ExcludePotTransfers = ptr(false)
+		s.ExcludePotTransfers = new(false)
 		s.FlowClasses = []string{"spending"}
 	}), g("cur", "GBP", 2200, 4), g("cur", "EUR", 1500, 1))
 	check("false is ignored with flow_classes, pots not asked for", byAccount(func(s *store.SummaryParams) {
-		s.ExcludePotTransfers = ptr(false)
+		s.ExcludePotTransfers = new(false)
 		s.FlowClasses = []string{"debt_repayment"}
 	}), g("cur", "GBP", 900, 1))
 
@@ -252,7 +252,7 @@ func newEstate(t *testing.T) *estate {
 	}
 
 	// The business account: three complete months with known figures.
-	e.setting("n:biz employer", "", "income", "", "", ptr(true), 101)
+	e.setting("n:biz employer", "", "income", "", "", new(true), 101)
 	e.tx(itx{acct: "biz", key: "inc1", date: e.monthDate(1, 25), amt: 300000, desc: "Biz Employer"})
 	e.tx(itx{acct: "biz", key: "inc2", date: e.monthDate(2, 10), amt: 200000, desc: "Biz Other"})
 	e.tx(itx{acct: "biz", key: "inc3", date: e.monthDate(3, 25), amt: 100000, desc: "Biz Employer"})

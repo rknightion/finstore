@@ -44,9 +44,9 @@ func TestValidatePayeeRule(t *testing.T) {
 		{"merge with a bad target", ledger.PayeeRule{Action: "merge", PayeeKey: "n:acme", IntoKey: "zz:acme"}, "into_key"},
 		{"empty key body", ledger.PayeeRule{Action: "separate", PayeeKey: "n:"}, "payee_key"},
 		{"separate", ledger.PayeeRule{Action: "separate", PayeeKey: "n:acme"}, ""},
-		{"rename", ledger.PayeeRule{Action: "rename", PayeeKey: "n:acme", Name: ptr("Acme")}, ""},
+		{"rename", ledger.PayeeRule{Action: "rename", PayeeKey: "n:acme", Name: new("Acme")}, ""},
 		{"rename without a name", ledger.PayeeRule{Action: "rename", PayeeKey: "n:acme"}, "name"},
-		{"rename to blank", ledger.PayeeRule{Action: "rename", PayeeKey: "n:acme", Name: ptr(" ")}, "name"},
+		{"rename to blank", ledger.PayeeRule{Action: "rename", PayeeKey: "n:acme", Name: new(" ")}, "name"},
 		{"class", ledger.PayeeRule{Action: "class", PayeeKey: "n:acme", FlowClass: "spending"}, ""},
 		{"income employer", ledger.PayeeRule{Action: "class", PayeeKey: "n:acme", FlowClass: "income", Employer: true}, ""},
 		{"employer without income", ledger.PayeeRule{Action: "class", PayeeKey: "n:acme", FlowClass: "spending", Employer: true}, "employer"},
@@ -83,30 +83,30 @@ func TestValidatePayeeRule(t *testing.T) {
 }
 
 func TestValidateCategoryNameAndAccountScope(t *testing.T) {
-	if err := ledger.ValidateCategoryName(ledger.CategoryName{Category: "eating_out", Name: ptr("Eating out")}); err != nil {
+	if err := ledger.ValidateCategoryName(ledger.CategoryName{Category: "eating_out", Name: new("Eating out")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.ValidateCategoryName(ledger.CategoryName{Category: "eating_out"}); err != nil {
 		t.Fatalf("a null name clears and is valid: %v", err)
 	}
-	if err := ledger.ValidateCategoryName(ledger.CategoryName{Name: ptr("x")}); err == nil {
+	if err := ledger.ValidateCategoryName(ledger.CategoryName{Name: new("x")}); err == nil {
 		t.Fatal("a category name without a category was accepted")
 	}
-	if err := ledger.ValidateCategoryName(ledger.CategoryName{Category: "c", Name: ptr("  ")}); err == nil {
+	if err := ledger.ValidateCategoryName(ledger.CategoryName{Category: "c", Name: new("  ")}); err == nil {
 		t.Fatal("a blank name was accepted")
 	}
 	for _, scope := range []string{"personal", "joint", "business"} {
-		if err := ledger.ValidateAccountScope(ledger.AccountScope{Slug: "a", Scope: ptr(scope)}); err != nil {
+		if err := ledger.ValidateAccountScope(ledger.AccountScope{Slug: "a", Scope: new(scope)}); err != nil {
 			t.Fatalf("scope %s: %v", scope, err)
 		}
 	}
 	if err := ledger.ValidateAccountScope(ledger.AccountScope{Slug: "a"}); err != nil {
 		t.Fatalf("a null scope clears and is valid: %v", err)
 	}
-	if err := ledger.ValidateAccountScope(ledger.AccountScope{Slug: "a", Scope: ptr("family")}); err == nil {
+	if err := ledger.ValidateAccountScope(ledger.AccountScope{Slug: "a", Scope: new("family")}); err == nil {
 		t.Fatal("an unknown scope was accepted")
 	}
-	if err := ledger.ValidateAccountScope(ledger.AccountScope{Scope: ptr("joint")}); err == nil {
+	if err := ledger.ValidateAccountScope(ledger.AccountScope{Scope: new("joint")}); err == nil {
 		t.Fatal("a scope without a slug was accepted")
 	}
 	if err := ledger.ValidateScopeTarget(store.Account{Slug: "p", Type: "pot"}); err == nil || !strings.Contains(err.Error(), "pot") {
@@ -139,7 +139,7 @@ func TestPayeeRuleEntriesNormaliseWithTheEntrysSeqAndTime(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
-	sample := ptr("MADE UP SHOP")
+	sample := new("MADE UP SHOP")
 
 	seq, bad := e.rule(ledger.PayeeRule{Action: "merge", PayeeKey: "n:made up shop", IntoKey: "mg:grp_1", NameSample: sample})
 	if bad != 0 {
@@ -155,7 +155,7 @@ func TestPayeeRuleEntriesNormaliseWithTheEntrysSeqAndTime(t *testing.T) {
 		t.Fatalf("alias %+v, want merge into mg:grp_1 from entry %d at %v", a, seq, enteredAt)
 	}
 
-	seq, _ = e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_1", Name: ptr("Made Up Shop")})
+	seq, _ = e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_1", Name: new("Made Up Shop")})
 	s, err := e.core().GetPayeeSetting(ctx, "mg:grp_1")
 	if err != nil || s.Name == nil || *s.Name != "Made Up Shop" || s.FlowClass != nil || s.Category != nil || s.Employer != nil || s.EntrySeq != seq {
 		t.Fatalf("setting %+v, %v", s, err)
@@ -194,7 +194,7 @@ func TestPayeeRuleEntriesNormaliseWithTheEntrysSeqAndTime(t *testing.T) {
 		t.Fatalf("a later decision did not replace the earlier: %q %v", rec, err)
 	}
 
-	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Category: "groceries", Name: ptr("Food shopping")})
+	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Category: "groceries", Name: new("Food shopping")})
 	seq = e.lastEntry()
 	e.catchUp()
 	var name string
@@ -253,11 +253,11 @@ func TestSeparateWithMergeOnOneKeyAndEachClear(t *testing.T) {
 
 	// Settings: each clear nulls its own column; class nulls employer too; the row goes last.
 	sk := "mg:grp_9"
-	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: sk, Name: ptr("Made Up")})
+	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: sk, Name: new("Made Up")})
 	e.rule(ledger.PayeeRule{Action: "class", PayeeKey: sk, FlowClass: "income", Employer: true})
 	e.rule(ledger.PayeeRule{Action: "category", PayeeKey: sk, Category: "salary"})
 	// A clear of something already unset changes nothing, not even entry_seq.
-	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_8", Name: ptr("Other")})
+	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_8", Name: new("Other")})
 	before, _ := e.core().GetPayeeSetting(ctx, "mg:grp_8")
 	e.rule(ledger.PayeeRule{Action: "clear", PayeeKey: "mg:grp_8", Clears: "category"})
 	e.rule(ledger.PayeeRule{Action: "clear", PayeeKey: "mg:grp_8", Clears: "class"})
@@ -311,10 +311,10 @@ func TestInvalidOperatorEntriesAreSkippedAsUnparseable(t *testing.T) {
 	e.operator(ledger.EntryPayeeRule, ledger.PayeeRule{Action: "class", PayeeKey: "n:x", FlowClass: "spending", Employer: true})
 	e.operator(ledger.EntryPayeeRule, ledger.PayeeRule{Action: "merge", PayeeKey: "bad", IntoKey: "n:x"})
 	e.operator(ledger.EntryPayeeRule, ledger.PayeeRule{Action: "recurring", SeriesKey: "n:x", Recurring: "confirm"})
-	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Name: ptr("no category")})
-	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: pot, Scope: ptr("joint")})
-	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "no-such-account", Scope: ptr("joint")})
-	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: e.parentSlug(), Scope: ptr("family")})
+	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Name: new("no category")})
+	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: pot, Scope: new("joint")})
+	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "no-such-account", Scope: new("joint")})
+	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: e.parentSlug(), Scope: new("family")})
 	if st := e.catchUp(); st.Unparseable != 7 {
 		t.Fatalf("unparseable = %d, want 7", st.Unparseable)
 	}
@@ -363,8 +363,8 @@ func TestAccountScopeEntrySetsAndClearsTheScopeAndKeepsOtherColumns(t *testing.T
 	t.Parallel()
 	e := newEnv(t)
 	e.addFileAccount("bank-current")
-	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "bank-current", LastDate: ptr("2030-01-31")})
-	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "bank-current", Scope: ptr("business")})
+	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "bank-current", LastDate: new("2030-01-31")})
+	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "bank-current", Scope: new("business")})
 	if st := e.catchUp(); st.Unparseable != 0 {
 		t.Fatalf("%d unparseable", st.Unparseable)
 	}
@@ -386,16 +386,16 @@ func TestReplayGivesEqualRuleTablesAndScope(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	scenario(e)
-	e.rule(ledger.PayeeRule{Action: "merge", PayeeKey: "n:made up shop", IntoKey: "mg:grp_1", NameSample: ptr("MADE UP SHOP")})
+	e.rule(ledger.PayeeRule{Action: "merge", PayeeKey: "n:made up shop", IntoKey: "mg:grp_1", NameSample: new("MADE UP SHOP")})
 	e.rule(ledger.PayeeRule{Action: "separate", PayeeKey: "n:made up shop"})
 	e.rule(ledger.PayeeRule{Action: "separate", PayeeKey: "n:gone"})
 	e.rule(ledger.PayeeRule{Action: "clear", PayeeKey: "n:gone", Clears: "separate"})
-	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_1", Name: ptr("Made Up")})
+	e.rule(ledger.PayeeRule{Action: "rename", PayeeKey: "mg:grp_1", Name: new("Made Up")})
 	e.rule(ledger.PayeeRule{Action: "class", PayeeKey: "mg:grp_1", FlowClass: "income", Employer: true})
 	e.rule(ledger.PayeeRule{Action: "category", PayeeKey: "mg:grp_1", Category: "salary"})
 	e.rule(ledger.PayeeRule{Action: "recurring", SeriesKey: "sub:mg:grp_1", Recurring: "confirm"})
-	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Category: "salary", Name: ptr("Pay")})
-	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "bank-current", Scope: ptr("joint")})
+	e.operator(ledger.EntryCategoryName, ledger.CategoryName{Category: "salary", Name: new("Pay")})
+	e.operator(ledger.EntryAccountScope, ledger.AccountScope{Slug: "bank-current", Scope: new("joint")})
 	e.catchUp()
 
 	err := e.owner.HoldWriterLock(ctx, store.HolderTest, func(ctx context.Context, conn *pgx.Conn) error {

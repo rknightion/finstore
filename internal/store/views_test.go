@@ -27,7 +27,7 @@ func TestCoverageGaps(t *testing.T) {
 	// fetch of -20..-11 was cut short; an unfinished backfill window spans -15..-13.
 	api := testAccount("monzo-current", "current", "api")
 	api.Source, api.SourceKey = "monzo", "acc_1"
-	api.OpenedOn = ptr(day(today, -30))
+	api.OpenedOn = new(day(today, -30))
 	if err := core.UpsertAccount(ctx, api); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestCoverageGaps(t *testing.T) {
 	}
 	fetch := func(from, to time.Time, complete bool) {
 		t.Helper()
-		id, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "backfill", AccountKey: ptr("acc_1"),
+		id, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "backfill", AccountKey: new("acc_1"),
 			PeriodStart: &from, PeriodEnd: &to, RunID: runID, StartedAt: time.Now()})
 		if err != nil {
 			t.Fatal(err)
@@ -62,7 +62,7 @@ func TestCoverageGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := core.PutReconciliation(ctx, store.Reconciliation{AccountID: api.ID, Method: "monzo_absolute",
-		LastCheckOK: ptr(true), LastPassAt: ptr(time.Now())}); err != nil {
+		LastCheckOK: new(true), LastPassAt: new(time.Now())}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -72,13 +72,13 @@ func TestCoverageGaps(t *testing.T) {
 	// covers no later than that; a completed fetch covers the last 3 days.
 	resumed := testAccount("monzo-resumed", "joint", "api")
 	resumed.Source, resumed.SourceKey = "monzo", "acc_2"
-	resumed.OpenedOn = ptr(day(today, -30))
+	resumed.OpenedOn = new(day(today, -30))
 	if err := core.UpsertAccount(ctx, resumed); err != nil {
 		t.Fatal(err)
 	}
 	fetch2 := func(from, to time.Time, complete bool) {
 		t.Helper()
-		id, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "backfill", AccountKey: ptr("acc_2"),
+		id, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "backfill", AccountKey: new("acc_2"),
 			PeriodStart: &from, PeriodEnd: &to, RunID: runID, StartedAt: time.Now()})
 		if err != nil {
 			t.Fatal(err)
@@ -111,7 +111,7 @@ func TestCoverageGaps(t *testing.T) {
 	// A pot, which only ever has balances.
 	pot := testAccount("monzo-pot", "pot", "api")
 	pot.Source, pot.SourceKey = "monzo", "pot_1"
-	pot.OpenedOn = ptr(day(today, -30))
+	pot.OpenedOn = new(day(today, -30))
 	if err := core.UpsertAccount(ctx, pot); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestCoverageGaps(t *testing.T) {
 	// latest_statement_date: every file account's newest statement date, whatever its type or
 	// flag, taking a balance snapshot newer than its newest transaction; null for API accounts.
 	if err := core.InsertBalanceSnapshot(ctx, store.BalanceSnapshot{AccountID: joint.ID, RawSeq: 98, Ordinal: 0,
-		OnDate: ptr(day(today, -30)), BalanceMinor: 0, Currency: "GBP"}); err != nil {
+		OnDate: new(day(today, -30)), BalanceMinor: 0, Currency: "GBP"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = store.Coverage(ctx, q)
@@ -211,8 +211,8 @@ func TestCoverageGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLatest := map[string]*time.Time{
-		"joint": ptr(day(today, -30)), "joint-recent": ptr(day(today, -35)), "shared": ptr(day(today, -40)),
-		"mortgage": ptr(day(today, -100)), "monzo-current": nil, "monzo-resumed": nil, "monzo-pot": nil,
+		"joint": new(day(today, -30)), "joint-recent": new(day(today, -35)), "shared": new(day(today, -40)),
+		"mortgage": new(day(today, -100)), "monzo-current": nil, "monzo-resumed": nil, "monzo-pot": nil,
 	}
 	for _, r := range rows {
 		w, ok := wantLatest[r.AccountSlug]

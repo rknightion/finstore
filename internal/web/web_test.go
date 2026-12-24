@@ -188,8 +188,6 @@ func signedIn(extra map[string]string) map[string]string {
 	return h
 }
 
-func ptr[T any](v T) *T { return &v }
-
 // The proxy in front turns 401 and 403 into a login redirect, so anything but 404 here would loop
 // a signed-in user who is not on the list.
 func TestPagesAnswer404ToAnyoneNotOnTheAllowList(t *testing.T) {
@@ -365,22 +363,22 @@ func TestStatusPageShowsStatesDatesAndCountsButNoAmount(t *testing.T) {
 	read := &fakeReader{
 		sources: []store.SyncStatusRow{
 			{
-				Source: "monzo", ConsentState: ptr("awaiting_approval"), ApprovedAt: &approved,
-				DaysToExpiry: ptr(41), LastRunOutcome: ptr("ok"),
+				Source: "monzo", ConsentState: new("awaiting_approval"), ApprovedAt: &approved,
+				DaysToExpiry: new(41), LastRunOutcome: new("ok"),
 			},
 			{Source: "import", LastImportAt: map[string]*time.Time{"bank-joint": &imported}},
 		},
 		coverage: []store.CoverageRow{
 			{
 				AccountSlug: "bank-joint", Feed: "file", TransactionCount: 1234,
-				EarliestDate:        ptr(time.Date(2029, 5, 1, 0, 0, 0, 0, time.UTC)),
-				LatestDate:          ptr(time.Date(2030, 1, 31, 0, 0, 0, 0, time.UTC)),
+				EarliestDate:        new(time.Date(2029, 5, 1, 0, 0, 0, 0, time.UTC)),
+				LatestDate:          new(time.Date(2030, 1, 31, 0, 0, 0, 0, time.UTC)),
 				ReconciliationState: store.StateMismatch,
-				LastDiffMinor:       ptr(int64(987654321)),
+				LastDiffMinor:       new(int64(987654321)),
 				Gaps: []store.Gap{{
-					From: ptr(time.Date(2029, 8, 31, 0, 0, 0, 0, time.UTC)),
+					From: new(time.Date(2029, 8, 31, 0, 0, 0, 0, time.UTC)),
 					To:   time.Date(2029, 10, 1, 0, 0, 0, 0, time.UTC), Reason: store.GapNoFile,
-					DiffMinor: ptr(int64(555444333)),
+					DiffMinor: new(int64(555444333)),
 				}},
 			},
 		},
@@ -423,8 +421,8 @@ func TestStatusPageShowsNoExpiryDateOrDaysLeftForALostOrExpiredConsent(t *testin
 	} {
 		t.Run(tc.state, func(t *testing.T) {
 			read := &fakeReader{sources: []store.SyncStatusRow{{
-				Source: "monzo", ConsentState: ptr(tc.state), ApprovedAt: &approved,
-				ExpectedExpiryAt: &tc.expiry, DaysToExpiry: ptr(tc.days), LastRunOutcome: ptr("ok"),
+				Source: "monzo", ConsentState: new(tc.state), ApprovedAt: &approved,
+				ExpectedExpiryAt: &tc.expiry, DaysToExpiry: new(tc.days), LastRunOutcome: new("ok"),
 			}}}
 			body := do(newServer(t, &fakeConn{}, read, nil), http.MethodGet, "/", signedIn(nil)).Body.String()
 			if !strings.Contains(body, "2030-01-02 10:00") || !strings.Contains(body, tc.state) {

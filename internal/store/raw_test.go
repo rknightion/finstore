@@ -35,8 +35,8 @@ func TestRawKeysShareOneSequenceAndIterateInOrder(t *testing.T) {
 	}
 	// Enough rounds that the iterator crosses several of its batches.
 	for i := range 60 {
-		fetchID, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "hourly", AccountKey: ptr("acc"),
-			PeriodStart: ptr(now), PeriodEnd: ptr(now.Add(time.Hour)), RunID: 7, StartedAt: now})
+		fetchID, err := store.InsertFetch(ctx, q, store.Fetch{Source: "monzo", Kind: "hourly", AccountKey: new("acc"),
+			PeriodStart: new(now), PeriodEnd: new(now.Add(time.Hour)), RunID: 7, StartedAt: now})
 		add(fetchID, store.RawFetch, err)
 		seq, err := store.InsertOperatorEntry(ctx, q, store.OperatorEntry{Kind: "account_add",
 			Payload: []byte(fmt.Sprintf(`{"n":%d}`, i)), EnteredAt: now})

@@ -86,8 +86,6 @@ func requireDenied(t *testing.T, err error, what string) {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func mustCore(t *testing.T, q store.DBTX, schema string) store.Core {
 	t.Helper()
 	c, err := store.NewCore(q, schema)

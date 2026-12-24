@@ -97,9 +97,9 @@ func TestPayeeCategoryAndScopeCommandsWriteOrRefuseWithoutARawRow(t *testing.T) 
 		{"clear what", func(ctx context.Context, e Env) int { return PayeeClear(ctx, e, "n:made-up", "everything", "") }, "clears"},
 		{"blank name", func(ctx context.Context, e Env) int { return PayeeRename(ctx, e, "n:made-up", " ") }, "name"},
 		{"blank category name", func(ctx context.Context, e Env) int { return CategoryName(ctx, e, "groceries", "") }, "name"},
-		{"scope on a pot", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "made-up-pot", ptr("joint")) }, "pot"},
-		{"scope on an unknown account", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "no-such", ptr("joint")) }, "no account"},
-		{"unknown scope", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "bank-joint", ptr("family")) }, "scope"},
+		{"scope on a pot", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "made-up-pot", new("joint")) }, "pot"},
+		{"scope on an unknown account", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "no-such", new("joint")) }, "no account"},
+		{"unknown scope", func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "bank-joint", new("family")) }, "scope"},
 	}
 	for _, c := range refused {
 		code, out, stderr := run(c.fn)
@@ -120,7 +120,7 @@ func TestPayeeCategoryAndScopeCommandsWriteOrRefuseWithoutARawRow(t *testing.T) 
 	mustRun(func(ctx context.Context, e Env) int { return PayeeCategory(ctx, e, "mg:grp_1", "salary") })
 	mustRun(func(ctx context.Context, e Env) int { return PayeeRecurring(ctx, e, "sub:mg:grp_1", "not-recurring") })
 	mustRun(func(ctx context.Context, e Env) int { return CategoryName(ctx, e, "salary", "Pay") })
-	out := mustRun(func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "bank-joint", ptr("business")) })
+	out := mustRun(func(ctx context.Context, e Env) int { return AccountScope(ctx, e, "bank-joint", new("business")) })
 	if !strings.Contains(out, "business") {
 		t.Fatalf("confirmation %q", out)
 	}
@@ -171,5 +171,3 @@ func TestPayeeCategoryAndScopeCommandsWriteOrRefuseWithoutARawRow(t *testing.T) 
 		t.Fatalf("scope %q after a clear", *acc.Scope)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }

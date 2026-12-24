@@ -67,27 +67,27 @@ func newInsightFixture(t *testing.T) *insightFixture {
 			t.Fatal(err)
 		}
 	}
-	add("cur", "monzo", "acc_cur", "current", "api", ptr(insRefCur), "", nil)
-	add("sav", "monzo", "acc_sav", "current", "api", ptr(insRefSav), "", nil)
-	add("joint", "monzo", "acc_joint", "joint", "api", ptr(insRefJoint), "", nil)
-	add("biz", "monzo", "acc_biz", "business", "api", ptr(insRefBiz), "", nil)
+	add("cur", "monzo", "acc_cur", "current", "api", new(insRefCur), "", nil)
+	add("sav", "monzo", "acc_sav", "current", "api", new(insRefSav), "", nil)
+	add("joint", "monzo", "acc_joint", "joint", "api", new(insRefJoint), "", nil)
+	add("biz", "monzo", "acc_biz", "business", "api", new(insRefBiz), "", nil)
 	add("flex", "monzo", "acc_flex", "flex", "api", nil, "", nil)
 	add("pot-cur", "monzo", "pot_cur", "pot", "api", nil, "cur", nil)
 	add("pot-joint", "monzo", "pot_joint", "pot", "api", nil, "joint", nil)
-	add("ob", "truelayer", "tl_cur", "current", "api", ptr(insRefOB), "", nil)
+	add("ob", "truelayer", "tl_cur", "current", "api", new(insRefOB), "", nil)
 	add("card", "truelayer", "tl_card", "credit_card", "api", nil, "", nil)
 	// An account that ended before the fixture's transactions, and an older account that shares the
 	// Open Banking account's bank reference (allowed while one of them has ended).
-	add("old", "monzo", "acc_old", "current", "api", ptr(insRefOld), "", func(a *store.Account) {
-		a.EndedOn = ptr(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	add("old", "monzo", "acc_old", "current", "api", new(insRefOld), "", func(a *store.Account) {
+		a.EndedOn = new(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
 	})
-	add("ob-old", "manual", "ob_old", "current", "file", ptr(insRefOB), "", func(a *store.Account) {
-		a.EndedOn = ptr(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	add("ob-old", "manual", "ob_old", "current", "file", new(insRefOB), "", func(a *store.Account) {
+		a.EndedOn = new(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
 	})
 	// An Open Banking account the operator marks as joint, with a pot-less file account beside it.
-	add("ob-joint", "truelayer", "tl_joint", "current", "api", nil, "", func(a *store.Account) { a.Scope = ptr("joint") })
+	add("ob-joint", "truelayer", "tl_joint", "current", "api", nil, "", func(a *store.Account) { a.Scope = new("joint") })
 	add("monzo-biz-pot", "monzo", "pot_biz", "pot", "api", nil, "biz", nil)
-	add("scoped-pot", "monzo", "pot_scoped", "pot", "api", nil, "cur", func(a *store.Account) { a.Scope = ptr("business") })
+	add("scoped-pot", "monzo", "pot_scoped", "pot", "api", nil, "cur", func(a *store.Account) { a.Scope = new("business") })
 	add("orphan-pot", "monzo", "pot_orphan", "pot", "api", nil, "", nil)
 	return f
 }
@@ -153,20 +153,20 @@ func (f *insightFixture) tx(x itx) {
 		t.Description = "made up " + x.key
 	}
 	if x.cp != "" {
-		t.Counterparty = ptr(x.cp)
+		t.Counterparty = new(x.cp)
 	}
 	if x.merchant != "" {
-		t.MerchantName = ptr(x.merchant)
+		t.MerchantName = new(x.merchant)
 	}
 	if x.scheme != "" {
-		t.Scheme = ptr(x.scheme)
+		t.Scheme = new(x.scheme)
 	}
 	if x.category != "" {
-		t.Category = ptr(x.category)
+		t.Category = new(x.category)
 	}
 	if x.local != "" {
-		t.LocalCurrency = ptr(x.local)
-		t.LocalAmountMinor = ptr(x.amt)
+		t.LocalCurrency = new(x.local)
+		t.LocalAmountMinor = new(x.amt)
 	}
 	content := merge(x.detail, map[string]any{"id": x.key, "amount": x.amt})
 	body, err := json.Marshal(content)
@@ -709,7 +709,7 @@ func (f *insightFixture) flowTxns() {
 	// Rule 5, in each direction.
 	f.tx(itx{acct: "cur", key: "inv_out", date: "2026-03-05", amt: -1000, desc: "BROKER CO"})
 	f.tx(itx{acct: "cur", key: "inv_in", date: "2026-03-06", amt: 500, desc: "BROKER CO"})
-	f.setting("n:shop co", "", "income", "", "", ptr(true), 3)
+	f.setting("n:shop co", "", "income", "", "", new(true), 3)
 	f.tx(itx{acct: "cur", key: "inc_neg", date: "2026-03-05", amt: -300, desc: "SHOP CO"})
 	f.tx(itx{acct: "cur", key: "inc_pos", date: "2026-03-05", amt: 300, desc: "SHOP CO"})
 	f.setting("n:spend co", "", "spending", "", "", nil, 4)
@@ -964,7 +964,7 @@ func TestPayeesAndYears(t *testing.T) {
 	f.tx(itx{acct: "cur", key: "r1", date: at(-3000), amt: -10, desc: "ANCIENT THING"})
 	f.tx(itx{acct: "cur", key: "r2", date: at(-3001), amt: -10, desc: "Ancient Thing"})
 	f.tx(itx{acct: "cur", key: "r3", date: at(-3002), amt: -10, desc: "Ancient Thing"})
-	f.setting("n:salary co", "", "income", "", "", ptr(true), 5)
+	f.setting("n:salary co", "", "income", "", "", new(true), 5)
 	f.tx(itx{acct: "cur", key: "s1", date: at(-40), amt: 200000, desc: "SALARY CO"})
 
 	rows, err := f.q.Query(ctx, `SELECT payee_id, payee_name, currency, keys, name_variants, first_date, last_date, txn_count,
@@ -1092,7 +1092,7 @@ func TestPayeeKeysAnonymousCounterparty(t *testing.T) {
 		detail: cpDetail("user_id", "anonuser_bbb222", "name", "Example Payroll Ltd")})
 	f.tx(itx{acct: "cur", key: "real", date: "2026-03-09", amt: -2500, cp: "A Friend", desc: "pizza",
 		detail: cpDetail("user_id", "user_1", "name", "A Friend")})
-	f.setting("n:example payroll", "", "income", "", "", ptr(true), 1)
+	f.setting("n:example payroll", "", "income", "", "", new(true), 1)
 
 	got := f.flows()
 	for _, k := range []string{"an1", "an2"} {

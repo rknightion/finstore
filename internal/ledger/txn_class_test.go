@@ -18,15 +18,15 @@ func TestValidateTxnClass(t *testing.T) {
 		p    ledger.TxnClass
 		fail bool
 	}{
-		"class":               {ledger.TxnClass{TxnID: id, FlowClass: ptr("own_external")}, false},
-		"borrowing":           {ledger.TxnClass{TxnID: id, FlowClass: ptr("borrowing")}, false},
-		"income employer":     {ledger.TxnClass{TxnID: id, FlowClass: ptr("income"), Employer: true}, false},
+		"class":               {ledger.TxnClass{TxnID: id, FlowClass: new("own_external")}, false},
+		"borrowing":           {ledger.TxnClass{TxnID: id, FlowClass: new("borrowing")}, false},
+		"income employer":     {ledger.TxnClass{TxnID: id, FlowClass: new("income"), Employer: true}, false},
 		"clear":               {ledger.TxnClass{TxnID: id}, false},
-		"employer not income": {ledger.TxnClass{TxnID: id, FlowClass: ptr("spending"), Employer: true}, true},
+		"employer not income": {ledger.TxnClass{TxnID: id, FlowClass: new("spending"), Employer: true}, true},
 		"employer on a clear": {ledger.TxnClass{TxnID: id, Employer: true}, true},
-		"unknown class":       {ledger.TxnClass{TxnID: id, FlowClass: ptr("bogus")}, true},
-		"not a uuid":          {ledger.TxnClass{TxnID: "tx_made_up", FlowClass: ptr("income")}, true},
-		"missing id":          {ledger.TxnClass{FlowClass: ptr("income")}, true},
+		"unknown class":       {ledger.TxnClass{TxnID: id, FlowClass: new("bogus")}, true},
+		"not a uuid":          {ledger.TxnClass{TxnID: "tx_made_up", FlowClass: new("income")}, true},
+		"missing id":          {ledger.TxnClass{FlowClass: new("income")}, true},
 	} {
 		if err := ledger.ValidateTxnClass(tc.p); (err != nil) != tc.fail {
 			t.Errorf("%s: error %v, want failure %v", name, err, tc.fail)
@@ -34,7 +34,7 @@ func TestValidateTxnClass(t *testing.T) {
 	}
 	// A refusal never echoes the id it was given.
 	secret := "Made Up Id 12"
-	if err := ledger.ValidateTxnClass(ledger.TxnClass{TxnID: secret, FlowClass: ptr("income")}); err == nil || strings.Contains(err.Error(), secret) {
+	if err := ledger.ValidateTxnClass(ledger.TxnClass{TxnID: secret, FlowClass: new("income")}); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("refusal %v must exist and not echo its input", err)
 	}
 }
@@ -80,8 +80,8 @@ func TestTxnClassEntriesSetReplaceAndClear(t *testing.T) {
 		t.Fatalf("%d unparseable after clearing nothing", st.Unparseable)
 	}
 	// Invalid entries are skipped as unparseable and write no row.
-	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: "not-a-uuid", FlowClass: ptr("income")})
-	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: uuid.NewString(), FlowClass: ptr("spending"), Employer: true})
+	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: "not-a-uuid", FlowClass: new("income")})
+	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: uuid.NewString(), FlowClass: new("spending"), Employer: true})
 	if st := e.catchUp(); st.Unparseable != 2 {
 		t.Fatalf("unparseable = %d, want 2", st.Unparseable)
 	}
@@ -98,8 +98,8 @@ func TestTxnClassSurvivesReplay(t *testing.T) {
 	ctx := context.Background()
 	scenario(e)
 	kept, cleared := uuid.New(), uuid.New()
-	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: kept.String(), FlowClass: ptr("income"), Employer: true})
-	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: cleared.String(), FlowClass: ptr("refund")})
+	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: kept.String(), FlowClass: new("income"), Employer: true})
+	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: cleared.String(), FlowClass: new("refund")})
 	e.operator(ledger.EntryTxnClass, ledger.TxnClass{TxnID: cleared.String()})
 	e.catchUp()
 	err := e.owner.HoldWriterLock(ctx, store.HolderTest, func(ctx context.Context, conn *pgx.Conn) error {

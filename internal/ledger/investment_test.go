@@ -228,12 +228,12 @@ func TestNormaliserRegistrationRefusals(t *testing.T) {
 		"bad decimal":         ledgerFile("ACC00005555", trade("ACC00005555", "R9", ledger.EventBuy, "EXMP", "2030-01-09", "", "1e3")),
 		"negative units":      ledgerFile("ACC00005555", trade("ACC00005555", "R10", ledger.EventBuy, "EXMP", "2030-01-09", "", "-1")),
 		"holdings no capture": {Kind: ledger.InvestmentKindHoldings, Accounts: sipp("ACC00005555")},
-		"holding no valuation": {Kind: ledger.InvestmentKindHoldings, CapturedAt: ptr(e.clock), Accounts: sipp("ACC00005555"),
+		"holding no valuation": {Kind: ledger.InvestmentKindHoldings, CapturedAt: new(e.clock), Accounts: sipp("ACC00005555"),
 			Holdings: []ledger.HoldingRec{{AccountKey: "ACC00005555", InstrumentKey: "EXMP", InstrumentName: "x", AsOf: date("2030-01-09"), Units: "1", Price: "1", PriceUnit: "GBP"}}},
 		"trade note listing accounts":                              {Kind: ledger.InvestmentKindTradeNote, Accounts: sipp("ACC00005555"), TradeNotes: []ledger.TradeNoteRec{madeUpNote("ACC00005555", "N1", e.clock)}},
 		"trade note, no accounts in the result but a short number": {Kind: ledger.InvestmentKindTradeNote, TradeNotes: []ledger.TradeNoteRec{madeUpNote("A-1", "N2", e.clock)}},
 		"statement in a ledger":                                    {Kind: ledger.InvestmentKindLedger, Accounts: sipp("ACC00005555"), Statements: []ledger.PensionStatementRec{{AccountKey: "ACC00005555"}}},
-		"complete with no valuation": {Kind: ledger.InvestmentKindCapture, CapturedAt: ptr(e.clock), Accounts: sipp("ACC00005555"),
+		"complete with no valuation": {Kind: ledger.InvestmentKindCapture, CapturedAt: new(e.clock), Accounts: sipp("ACC00005555"),
 			CompleteContributionsFor: []string{"ACC00005555"}},
 		"date not at midnight": ledgerFile("ACC00005555", func() ledger.InvestmentEventRec {
 			r := cashRow("ACC00005555", "R11", ledger.EventFee, "2030-01-09", -1)
@@ -403,8 +403,8 @@ func deref[T any](p *T) any {
 func TestHoldingsReplayOutcomes(t *testing.T) {
 	t.Parallel()
 	e := newInvestmentEnv(t)
-	yes, no := ptr(true), ptr(false)
-	zero := ptr(int64(0))
+	yes, no := new(true), new(false)
+	zero := new(int64(0))
 	next := 0
 	// fresh makes a platform with one account and returns its slugs.
 	fresh := func() (platform, acct, child string) {
@@ -437,7 +437,7 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 			t.Fatalf("holding checks %+v, %v", checks, err)
 		}
 		e.invest(p, fakeFidelityFormat, summary(acct, "2030-03-01", exported, 900, map[string]string{"EXMP": "10.5"}))
-		cash := e.wantRecon(child, no, ptr(int64(-100)), "2030-02-01", 1)
+		cash := e.wantRecon(child, no, new(int64(-100)), "2030-02-01", 1)
 		if !cash.LastPassAt.Equal(*pass.LastPassAt) || !cash.LastCheckAt.After(*pass.LastCheckAt) {
 			t.Fatalf("a cash difference moved last_pass_at: %v, last_check_at %v", cash.LastPassAt, cash.LastCheckAt)
 		}
@@ -534,7 +534,7 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 		// Imported after the summary's export time, but holding only the older rows.
 		e.investAt(p, fakeFidelityFormat, ledgerFile(acct, base(acct)...), exported.Add(time.Minute))
 		e.investAt(p, fakeFidelityFormat, summary(acct, "2030-02-01", exported, 1100, map[string]string{"EXMP": "10.5"}), exported.Add(2*time.Minute))
-		e.wantRecon(child, no, ptr(int64(100)), "", 1)
+		e.wantRecon(child, no, new(int64(100)), "", 1)
 		events := append(base(acct), cashRow(acct, acct+"-I", ledger.EventInterest, "2030-01-15", 100))
 		e.investAt(p, fakeFidelityFormat, ledgerFile(acct, events...), exported.Add(3*time.Minute))
 		e.wantRecon(child, yes, zero, "2030-02-01", 0)
@@ -549,7 +549,7 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 		e.wantRecon(child, yes, zero, "2030-02-01", 0)
 		// A mistaken capture on the same date, printed later, is what the date now says.
 		e.investAt(p, fakeFidelityFormat, summary(acct, "2030-02-01", at, 1, map[string]string{"EXMP": "10.5"}), at.Add(2*time.Minute))
-		e.wantRecon(child, no, ptr(int64(-999)), "2030-02-01", 1)
+		e.wantRecon(child, no, new(int64(-999)), "2030-02-01", 1)
 	})
 
 	t.Run("an ended account is judged on data up to its end", func(t *testing.T) {
@@ -559,14 +559,14 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 		exported := e.clock
 		e.invest(p, fakeFidelityFormat, summary(acct, "2030-02-01", exported, 1000, map[string]string{"EXMP": "10.5"}))
 		e.invest(p, fakeFidelityFormat, summary(acct, "2030-03-01", exported, 7, map[string]string{"EXMP": "10.5"}))
-		e.wantRecon(child, no, ptr(int64(-993)), "2030-02-01", 1)
+		e.wantRecon(child, no, new(int64(-993)), "2030-02-01", 1)
 		last := "2030-02-15"
 		e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: child, LastDate: &last})
 		e.catchUp()
 		e.wantRecon(child, yes, zero, "2030-02-01", 0)
 		e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: child})
 		e.catchUp()
-		e.wantRecon(child, no, ptr(int64(-993)), "2030-02-01", 1)
+		e.wantRecon(child, no, new(int64(-993)), "2030-02-01", 1)
 	})
 	e.t = t
 
@@ -587,8 +587,8 @@ func TestHoldingsReplayOutcomes(t *testing.T) {
 func TestStatementFlows(t *testing.T) {
 	t.Parallel()
 	e := newInvestmentEnv(t)
-	yes, no := ptr(true), ptr(false)
-	zero := ptr(int64(0))
+	yes, no := new(true), new(false)
+	zero := new(int64(0))
 	next := 0
 	fresh := func() (platform, acct, child string) {
 		next++
@@ -613,7 +613,7 @@ func TestStatementFlows(t *testing.T) {
 		p, acct, child := fresh()
 		e.invest(p, fakeAvivaFormat, capture(acct, "2030-03-01", at, true, contribution(acct, "C1", "2029-06-01", 600)))
 		e.invest(p, fakeAvivaFormat, statementFile(acct, "2029-04-06", "2030-04-05", "2030-05-01", 10000, 1000, 12000))
-		r := e.wantRecon(child, no, ptr(int64(400)), "", 1)
+		r := e.wantRecon(child, no, new(int64(400)), "", 1)
 		if r.LastPassAt != nil {
 			t.Fatalf("last_pass_at %v", r.LastPassAt)
 		}
@@ -629,7 +629,7 @@ func TestStatementFlows(t *testing.T) {
 		e.invest(p, fakeAvivaFormat, statementFile(acct, "2028-04-06", "2029-04-05", "2029-05-01", 5000, 0, 6000))
 		e.wantRecon(child, yes, zero, "2029-04-05", 0)
 		e.invest(p, fakeAvivaFormat, statementFile(acct, "2029-04-06", "2030-04-05", "2030-05-01", 6100, 0, 7000))
-		e.wantRecon(child, no, ptr(int64(100)), "2029-04-05", 1)
+		e.wantRecon(child, no, new(int64(100)), "2029-04-05", 1)
 
 		p2, acct2, child2 := fresh()
 		e.invest(p2, fakeAvivaFormat, statementFile(acct2, "2027-04-06", "2028-04-05", "2028-05-01", 5000, 0, 6000))
@@ -642,7 +642,7 @@ func TestStatementFlows(t *testing.T) {
 		p, acct, child := fresh()
 		e.invest(p, fakeAvivaFormat, statementFile(acct, "2028-04-06", "2029-04-05", "2029-05-01", 5000, 0, 6000))
 		e.invest(p, fakeAvivaFormat, statementFile(acct, "2029-04-06", "2030-04-05", "2030-05-01", 6100, 0, 7000))
-		e.wantRecon(child, no, ptr(int64(100)), "2029-04-05", 1)
+		e.wantRecon(child, no, new(int64(100)), "2029-04-05", 1)
 		last := "2029-12-31"
 		e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: child, LastDate: &last})
 		e.catchUp()

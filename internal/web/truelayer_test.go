@@ -184,12 +184,12 @@ func TestStatusPageHasASectionPerConfiguredSource(t *testing.T) {
 	approved := time.Date(2030, 1, 2, 10, 0, 0, 0, time.UTC)
 	synced := time.Date(2030, 3, 1, 6, 21, 0, 0, time.UTC)
 	ts.read.sources = []store.SyncStatusRow{
-		{Source: "monzo", ConsentState: ptr("active")},
+		{Source: "monzo", ConsentState: new("active")},
 		{
-			Source: srcLloyds, ConsentState: ptr("active"), ApprovedAt: &approved, DaysToExpiry: ptr(77),
-			LastSyncOKAt: &synced, LastRunOutcome: ptr("partial"),
+			Source: srcLloyds, ConsentState: new("active"), ApprovedAt: &approved, DaysToExpiry: new(77),
+			LastSyncOKAt: &synced, LastRunOutcome: new("partial"),
 		},
-		{Source: "unconfigured-source", ConsentState: ptr("lost")},
+		{Source: "unconfigured-source", ConsentState: new("lost")},
 	}
 	body := do(ts.h, http.MethodGet, "/", signedIn(nil)).Body.String()
 	for _, want := range []string{

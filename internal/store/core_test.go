@@ -104,11 +104,11 @@ func TestDisappearance(t *testing.T) {
 	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 7)
 	in1 := testTxn(acc, "in1", -100, start)
-	in1.CreatedAt = ptr(start.Add(time.Hour))
+	in1.CreatedAt = new(start.Add(time.Hour))
 	in2 := testTxn(acc, "in2", -200, start)
-	in2.CreatedAt = ptr(start.Add(2 * time.Hour))
+	in2.CreatedAt = new(start.Add(2 * time.Hour))
 	outside := testTxn(acc, "out", -300, end)
-	outside.CreatedAt = ptr(end) // the period's end is exclusive
+	outside.CreatedAt = new(end) // the period's end is exclusive
 	for _, tx := range []store.Transaction{in1, in2, outside} {
 		if _, err := core.ApplyTransaction(ctx, tx, []byte(`{}`), []byte(tx.SourceKey), start, 1); err != nil {
 			t.Fatal(err)
@@ -214,8 +214,8 @@ func TestReconciliationAndProjectionState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.LastCheckOK = ptr(true)
-	r.LastCheckAt = ptr(time.Now().UTC())
+	r.LastCheckOK = new(true)
+	r.LastCheckAt = new(time.Now().UTC())
 	if err := core.PutReconciliation(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestANewerMandateSightingAdvancesTheCurrentStateEvenWhenItAddsNoVersion(t *
 		state string
 		seen  time.Time
 	}{{"A", t1}, {"A", t1.Add(2 * time.Hour)}, {"B", t1.Add(time.Hour)}, {"B", t1.Add(3 * time.Hour)}} {
-		so.Status = ptr(v.state)
+		so.Status = new(v.state)
 		out, err := core.ApplyStandingOrder(ctx, so, []byte(`{"v":"`+v.state+`"}`), []byte(v.state), v.seen, int64(i+1))
 		if err != nil {
 			t.Fatal(err)

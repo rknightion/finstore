@@ -78,12 +78,12 @@ func TestTxnClassOverridesOneTransaction(t *testing.T) {
 		employer      *bool
 	}
 	for k, w := range map[string]want{
-		"co_salary":   {"income", "txn_rule", ptr(true)},
-		"co_loan_out": {"own_external", "txn_rule", ptr(false)},
-		"co_loan_in":  {"own_external", "txn_rule", ptr(false)},
-		"sp_in":       {"income", "txn_rule", ptr(false)},
-		"sp_out":      {"refund", "txn_rule", ptr(false)},
-		"r6":          {"own_external", "txn_rule", ptr(false)},
+		"co_salary":   {"income", "txn_rule", new(true)},
+		"co_loan_out": {"own_external", "txn_rule", new(false)},
+		"co_loan_in":  {"own_external", "txn_rule", new(false)},
+		"sp_in":       {"income", "txn_rule", new(false)},
+		"sp_out":      {"refund", "txn_rule", new(false)},
+		"r6":          {"own_external", "txn_rule", new(false)},
 		// Rules 1 to 4: not changed, employer as the payee gives it.
 		"r1": {"internal", "pot", nil}, "r2": {"internal", "flex", nil}, "r3": {"internal", "own_account", nil},
 		"r4_ob": {"internal", "paired", nil},

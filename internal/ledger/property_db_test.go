@@ -271,10 +271,10 @@ func TestFreetradeClosingCashConservation(t *testing.T) {
 	e.wantRecon("ft-sipp", nil, nil, "", 0)
 
 	// Ended with net cash == 0 on or before ended_on passes.
-	e.end("ft-sipp", ptr("2030-02-01"))
-	e.wantRecon("ft-sipp", ptr(true), ptr(int64(0)), "2030-02-01", 0)
+	e.end("ft-sipp", new("2030-02-01"))
+	e.wantRecon("ft-sipp", new(true), new(int64(0)), "2030-02-01", 0)
 
 	// Moving the end date past F3 leaves +700 cash -> mismatch with diff = -700.
-	e.end("ft-sipp", ptr("2030-04-01"))
-	e.wantRecon("ft-sipp", ptr(false), ptr(int64(-700)), "2030-02-01", 1)
+	e.end("ft-sipp", new("2030-04-01"))
+	e.wantRecon("ft-sipp", new(false), new(int64(-700)), "2030-02-01", 1)
 }

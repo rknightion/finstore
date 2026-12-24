@@ -710,7 +710,7 @@ func TestMonthlyFlowsAndCategoryMonths(t *testing.T) {
 		}
 		r.tx(x)
 	}
-	r.setting("n:big employer", "", "income", "", "", ptr(true), 1)
+	r.setting("n:big employer", "", "income", "", "", new(true), 1)
 	r.setting("n:broker co", "", "investment", "", "", nil, 2)
 	r.setting("n:rent co", "", "", "bills", "", nil, 3)
 	r.exec(`INSERT INTO core.category_name (category, name, entry_seq, entered_at) VALUES ('groceries', 'Food shop', 4, now()), ('bills', 'Bills', 5, now())`)
@@ -842,9 +842,9 @@ func (r *recFix) standingOrder(key string, acct *store.Account, nextOff int, amo
 	ctx := context.Background()
 	t0 := time.Now().UTC()
 	s := store.StandingOrder{ID: uuid.NewSHA1(testNS, []byte("so/"+key)), BankRef: "309999 " + key, Source: "truelayer:ob-test",
-		MandateKey: key, Payee: ptr("MADE UP PAYEE"), Reference: ptr("MADE UP REF"), Frequency: ptr("MONTHLY"),
-		Status: ptr("ACTIVE"), FirstDate: ptr(r.date(-100)), FirstAmountMinor: ptr(-amount),
-		NextDate: ptr(r.date(nextOff)), NextAmountMinor: ptr(-amount), Currency: ptr("GBP")}
+		MandateKey: key, Payee: new("MADE UP PAYEE"), Reference: new("MADE UP REF"), Frequency: new("MONTHLY"),
+		Status: new("ACTIVE"), FirstDate: new(r.date(-100)), FirstAmountMinor: new(-amount),
+		NextDate: new(r.date(nextOff)), NextAmountMinor: new(-amount), Currency: new("GBP")}
 	if acct != nil {
 		s.AccountID = &acct.ID
 	}
@@ -1182,14 +1182,14 @@ func TestAnomalies(t *testing.T) {
 		}
 		delete(got, key)
 	}
-	check("Edge Cafe|unusual_amount", anomRow{-10001, ptr(int64(-2000))})
-	check("Small Cafe|unusual_amount", anomRow{-5500, ptr(int64(-500))})
-	check("Spread Two Cafe|unusual_amount", anomRow{-9200, ptr(int64(-1100))})
-	dup := anomRow{-2500, ptr(int64(-2500))}
+	check("Edge Cafe|unusual_amount", anomRow{-10001, new(int64(-2000))})
+	check("Small Cafe|unusual_amount", anomRow{-5500, new(int64(-500))})
+	check("Spread Two Cafe|unusual_amount", anomRow{-9200, new(int64(-1100))})
+	dup := anomRow{-2500, new(int64(-2500))}
 	check("Dup Co|possible_duplicate", dup, dup)
 	check("Dup Hours Co|possible_duplicate", dup, dup)
 	check("Dup Midnight Co|possible_duplicate", dup, dup)
-	pair := anomRow{-1800, ptr(int64(-1800))}
+	pair := anomRow{-1800, new(int64(-1800))}
 	check("Takeaway Few Co|possible_duplicate", pair, pair)
 	check("Big Co|new_large_payee", anomRow{-25000, nil})
 	check("Fee A Co|foreign_fee", anomRow{-1000, nil})
