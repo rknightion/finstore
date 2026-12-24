@@ -101,7 +101,7 @@ until the approval arrives, and the history fetch that follows carries the link.
 | `start_failed` | 500 | The attempt could not be started, or gave no usable bank link. The span is marked failed |
 | `exchanged` | 303 | The callback was accepted and the bank's code exchanged |
 | `invalid_link` | 400 | The callback had no `state` or no `code` |
-| `bank_declined` | 400 | The TrueLayer callback came back with the bank's `error` parameter |
+| `bank_declined` | 400 | The callback came back with the bank's `error` parameter |
 | `refused` | 400 | The `state` was unknown, expired, already used or issued for a source that does not use this callback |
 | `failed` | 502 or 503 | `error.type` is `exchange` (502, the exchange failed) or `attempt_read` (503, the attempt could not be read). The span is marked failed |
 

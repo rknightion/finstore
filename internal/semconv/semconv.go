@@ -327,7 +327,7 @@ const (
 	ConnectStarted = "started"
 	// ConnectInvalidLink: the callback had no state or no code (400).
 	ConnectInvalidLink = "invalid_link"
-	// ConnectBankDeclined: the shared callback came back with the bank's error parameter (400).
+	// ConnectBankDeclined: the callback came back with the bank's error parameter (400).
 	ConnectBankDeclined = "bank_declined"
 	// ConnectRefused: the state was unknown, expired, used or another source's (400).
 	ConnectRefused = "refused"
