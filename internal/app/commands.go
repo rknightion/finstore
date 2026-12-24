@@ -650,14 +650,25 @@ func accountEnd(ctx context.Context, e Env, t cliTelemetry, slug string, lastDat
 	return ExitOK
 }
 
+// errDryRunRollback is returned by importStatement's writer callback when --dry-run is set so
+// the transaction rolls back every change to raw, sync and core.
+var errDryRunRollback = errors.New("dry run rollback")
+
 // Import reads one statement from standard input and imports it into the account.
 func Import(ctx context.Context, e Env, slug, format, name string) int {
 	return e.withTelemetry(ctx, "import", func(ctx context.Context, t cliTelemetry) int {
-		return importStatement(ctx, e, t, slug, format, name)
+		return importStatement(ctx, e, t, slug, format, name, false)
 	})
 }
 
-func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, name string) int {
+// ImportDryRun checks and previews an import from standard input without storing anything.
+func ImportDryRun(ctx context.Context, e Env, slug, format, name string) int {
+	return e.withTelemetry(ctx, "import", func(ctx context.Context, t cliTelemetry) int {
+		return importStatement(ctx, e, t, slug, format, name, true)
+	})
+}
+
+func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, name string, dryRun bool) int {
 	_, statementFormat := fileFormats[format]
 	_, investmentFormat := investmentFormats[format]
 	if !statementFormat && !investmentFormat {
@@ -708,6 +719,15 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 		if err != nil {
 			return err
 		}
+		finish := func(result store.RunResult) error {
+			if err := store.FinishRun(ctx, tx, runID, result); err != nil {
+				return err
+			}
+			if dryRun {
+				return errDryRunRollback
+			}
+			return nil
+		}
 		if existed {
 			// The same bytes were stored before. Whether they were imported is another matter:
 			// a file that was rejected then is still rejected now.
@@ -725,14 +745,15 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 				message = "rejected: this exact file was given before and rejected, so nothing was imported. " +
 					"If the reader has been corrected since, `finstore renormalise` reads the stored file again."
 			}
-			return store.FinishRun(ctx, tx, runID, result)
+			return finish(result)
 		}
 		stats, err := l.CatchUp(ctx, tx, store.SchemaCore)
 		if err != nil {
 			return err
 		}
 		result := store.RunResult{FinishedAt: e.now(), Outcome: "ok", RowsSeen: stats.TransactionsCreated}
-		if stats.FilesRejected > 0 {
+		switch {
+		case stats.FilesRejected > 0:
 			category := "check_failed"
 			if len(stats.Rejections) > 0 {
 				category = stats.Rejections[len(stats.Rejections)-1]
@@ -747,20 +768,32 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 			if detail := rejectionDetail(category, reasonErr); detail != "" {
 				message += " Reason: " + detail + "."
 			}
-			message += " Nothing was imported. The file itself is kept."
-		} else if investment {
+			if dryRun {
+				message += " Nothing was imported; nothing was stored."
+			} else {
+				message += " Nothing was imported. The file itself is kept."
+			}
+		case investment:
 			imp, err := core.GetInvestmentImport(ctx, seq)
 			if err != nil {
 				return err
 			}
 			result.RowsSeen = imp.RowCount
-			message = fmt.Sprintf("imported: %d rows", imp.RowCount)
-		} else {
-			message = fmt.Sprintf("imported: %d new transactions, %d changed", stats.TransactionsCreated, stats.TransactionsChanged)
+			if dryRun {
+				message = fmt.Sprintf("would import: %d rows (dry run; nothing was stored)", imp.RowCount)
+			} else {
+				message = fmt.Sprintf("imported: %d rows", imp.RowCount)
+			}
+		default:
+			if dryRun {
+				message = fmt.Sprintf("would import: %d new transactions, %d changed (dry run; nothing was stored)", stats.TransactionsCreated, stats.TransactionsChanged)
+			} else {
+				message = fmt.Sprintf("imported: %d new transactions, %d changed", stats.TransactionsCreated, stats.TransactionsChanged)
+			}
 		}
-		return store.FinishRun(ctx, tx, runID, result)
+		return finish(result)
 	})
-	if err != nil {
+	if err != nil && err != errDryRunRollback {
 		return e.fail(err)
 	}
 	out := e.Stdout
