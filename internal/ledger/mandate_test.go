@@ -57,7 +57,7 @@ func TestMandateResolvesToTheFetchingSourcesAccountThenToAnyUnendedAccountWithIt
 		{ID: "other_1", Type: "current", BankRef: refA}, {ID: "other_2", Type: "current", BankRef: refB},
 		{ID: "other_3", Type: "current", BankRef: refC}}}))
 	e.catchUp()
-	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "fake-other-current-3", LastDate: ptr("2030-01-31")})
+	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "fake-other-current-3", LastDate: new("2030-01-31")})
 	e.mandates(fakeSource, fBody{
 		SOs: []fSO{{BankRef: refA, Key: "rent", Payee: "MADE UP"}, {BankRef: refB, Key: "rent", Payee: "MADE UP"}},
 		DDs: []fDD{{BankRef: refC, Key: "MANDATE-1", Name: "MADE UP CO"}},

@@ -40,16 +40,16 @@ func newMandateFixture(t *testing.T) mandateFixture {
 	f.ended = testAccount("bank-joint", "joint", "file")
 	f.ended.Source = "manual"
 	f.ended.ExpectsImports = true
-	f.ended.BankRef = ptr(refJoint)
-	f.ended.EndedOn = ptr(day(today, -40))
+	f.ended.BankRef = new(refJoint)
+	f.ended.EndedOn = new(day(today, -40))
 	f.cont = testAccount("lloyds-joint", "joint", "api")
 	f.cont.Source, f.cont.SourceKey = "truelayer:ob-lloyds", refJoint
-	f.cont.BankRef = ptr(refJoint)
-	f.cont.OpenedOn = ptr(day(today, -39))
+	f.cont.BankRef = new(refJoint)
+	f.cont.OpenedOn = new(day(today, -39))
 	sharedA := testAccount("shared-a", "current", "file")
-	sharedA.Source, sharedA.BankRef = "manual", ptr(refShared)
+	sharedA.Source, sharedA.BankRef = "manual", new(refShared)
 	sharedB := testAccount("shared-b", "current", "api")
-	sharedB.Source, sharedB.BankRef = "monzo", ptr(refShared)
+	sharedB.Source, sharedB.BankRef = "monzo", new(refShared)
 	for _, a := range []store.Account{f.ended, f.cont, sharedA, sharedB} {
 		if err := core.UpsertAccount(ctx, a); err != nil {
 			t.Fatal(err)
@@ -57,12 +57,12 @@ func newMandateFixture(t *testing.T) mandateFixture {
 	}
 	for _, a := range []store.Account{sharedA, sharedB} {
 		if err := core.PutReconciliation(ctx, store.Reconciliation{AccountID: a.ID, Method: "monzo_absolute",
-			LastCheckOK: ptr(false), KnownException: ptr("shared_bank_ref")}); err != nil {
+			LastCheckOK: new(false), KnownException: new("shared_bank_ref")}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := core.PutReconciliation(ctx, store.Reconciliation{AccountID: f.cont.ID, Method: "running_balance",
-		LastCheckOK: ptr(false), BreakCount: 1, FailedOn: ptr(day(today, -3)), ReconciledThrough: ptr(day(today, -4))}); err != nil {
+		LastCheckOK: new(false), BreakCount: 1, FailedOn: new(day(today, -3)), ReconciledThrough: new(day(today, -4))}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func newMandateFixture(t *testing.T) mandateFixture {
 			t.Fatal(err)
 		}
 		if err := core.InsertBalanceSnapshot(ctx, store.BalanceSnapshot{AccountID: f.ended.ID, RawSeq: int64(100 + i),
-			OnDate: ptr(day(today, d)), BalanceMinor: int64(1000 - 100*i), Currency: "GBP"}); err != nil {
+			OnDate: new(day(today, d)), BalanceMinor: int64(1000 - 100*i), Currency: "GBP"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,9 +99,9 @@ func newMandateFixture(t *testing.T) mandateFixture {
 	so := func(key string, acc *store.Account, gone bool) {
 		t.Helper()
 		s := store.StandingOrder{ID: uuid.NewSHA1(testNS, []byte("so/"+key)), BankRef: refJoint, Source: "truelayer:ob-lloyds",
-			MandateKey: key, Payee: ptr("MADE UP PAYEE"), Reference: ptr("MADE UP REF"), Frequency: ptr("MONTHLY"),
-			Status: ptr("ACTIVE"), FirstDate: ptr(day(today, -100)), FirstAmountMinor: amount(-1000),
-			NextDate: ptr(day(today, 5)), NextAmountMinor: amount(-1000), Currency: ptr("GBP")}
+			MandateKey: key, Payee: new("MADE UP PAYEE"), Reference: new("MADE UP REF"), Frequency: new("MONTHLY"),
+			Status: new("ACTIVE"), FirstDate: new(day(today, -100)), FirstAmountMinor: amount(-1000),
+			NextDate: new(day(today, 5)), NextAmountMinor: amount(-1000), Currency: new("GBP")}
 		if acc != nil {
 			s.AccountID = &acc.ID
 		}
@@ -119,8 +119,8 @@ func newMandateFixture(t *testing.T) mandateFixture {
 	so("kept", &f.cont, false)
 	so("cancelled", &f.cont, true)
 	dd := store.DirectDebit{ID: uuid.NewSHA1(testNS, []byte("dd/1")), BankRef: "999999 00000001", Source: "truelayer:ob-monzo",
-		MandateKey: "MADE-UP-MANDATE", Name: ptr("MADE UP COMPANY"), Status: ptr("Active"),
-		PreviousDate: ptr(day(today, -20)), PreviousAmountMinor: amount(-2500), Currency: ptr("GBP")}
+		MandateKey: "MADE-UP-MANDATE", Name: new("MADE UP COMPANY"), Status: new("Active"),
+		PreviousDate: new(day(today, -20)), PreviousAmountMinor: amount(-2500), Currency: new("GBP")}
 	if _, err := core.ApplyDirectDebit(ctx, dd, []byte(`{"name":"MADE UP COMPANY"}`), []byte("dd"), t0, 21); err != nil {
 		t.Fatal(err)
 	}

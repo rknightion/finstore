@@ -63,7 +63,7 @@ func TestVerifyReportsDifferencesAndSwapsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := next.InsertBalanceSnapshot(ctx, store.BalanceSnapshot{AccountID: acc.ID, RawSeq: 6, Ordinal: 0,
-		At: ptr(time.Now().UTC()), BalanceMinor: -999, Currency: "GBP"}); err != nil {
+		At: new(time.Now().UTC()), BalanceMinor: -999, Currency: "GBP"}); err != nil {
 		t.Fatal(err)
 	}
 	diffs, err = store.DiffCore(ctx, owner.DB())

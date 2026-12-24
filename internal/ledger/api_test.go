@@ -296,7 +296,7 @@ func TestAcceptedDifferencePassesOnlyThatDifference(t *testing.T) {
 		t.Fatalf("setup: %+v", r)
 	}
 
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: ptr(int64(253)), Reason: "made-up reason"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: new(int64(253)), Reason: "made-up reason"})
 	e.catchUp()
 	r := e.recon(accID)
 	if !*r.LastCheckOK || r.KnownException == nil || *r.KnownException != "made-up reason" ||

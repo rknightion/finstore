@@ -161,7 +161,7 @@ func TestCardCheckFailsWhenATransactionSignIsFlipped(t *testing.T) {
 		t.Fatalf("verify after the card checks: %+v", diffs)
 	}
 	// An operator can accept the difference.
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "lloyds-card-5678", DiffMinor: ptr(int64(-4850)), Reason: "made-up"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "lloyds-card-5678", DiffMinor: new(int64(-4850)), Reason: "made-up"})
 	e.catchUp()
 	if s, _ := e.cardState("lloyds-card-5678"); s != store.StateReconciled {
 		t.Fatalf("after accepting the difference: %s", s)

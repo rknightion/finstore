@@ -91,7 +91,7 @@ func TestUpsertAccountReadsAndKeepsScope(t *testing.T) {
 	if got, err := core.GetAccount(ctx, acc.ID); err != nil || got.Scope != nil {
 		t.Fatalf("a new account has scope %v (%v), want nil", got.Scope, err)
 	}
-	acc.Scope = ptr("joint")
+	acc.Scope = new("joint")
 	if err := core.UpsertAccount(ctx, acc); err != nil {
 		t.Fatal(err)
 	}
@@ -160,44 +160,44 @@ func TestNormalisePayeeName(t *testing.T) {
 		in   *string
 		want *string
 	}{
-		{ptr("Acme Widgets"), ptr("acme widgets")},
-		{ptr("  ACME   Widgets!! "), ptr("acme widgets")},
-		{ptr("Joe's Cafe & Bar"), ptr("joe's cafe & bar")},
-		{ptr("Acme*Widgets/London"), ptr("acme widgets london")},
+		{new("Acme Widgets"), new("acme widgets")},
+		{new("  ACME   Widgets!! "), new("acme widgets")},
+		{new("Joe's Cafe & Bar"), new("joe's cafe & bar")},
+		{new("Acme*Widgets/London"), new("acme widgets london")},
 		// reference tokens: six or more characters with a digit
-		{ptr("Acme Widgets REF123456"), ptr("acme widgets")},
-		{ptr("Acme AB12CD Widgets"), ptr("acme widgets")},
-		{ptr("Acme ab123 Widgets"), ptr("acme ab123 widgets")},
+		{new("Acme Widgets REF123456"), new("acme widgets")},
+		{new("Acme AB12CD Widgets"), new("acme widgets")},
+		{new("Acme ab123 Widgets"), new("acme ab123 widgets")},
 		// date tokens
-		{ptr("Acme Widgets 01NOV26"), ptr("acme widgets")},
-		{ptr("Acme Widgets 2026-11-01"), ptr("acme widgets")},
-		{ptr("Acme 01/11/2026 Widgets"), ptr("acme widgets")},
-		{ptr("Acme Widgets 1/1/26"), ptr("acme widgets")},
+		{new("Acme Widgets 01NOV26"), new("acme widgets")},
+		{new("Acme Widgets 2026-11-01"), new("acme widgets")},
+		{new("Acme 01/11/2026 Widgets"), new("acme widgets")},
+		{new("Acme Widgets 1/1/26"), new("acme widgets")},
 		// a trailing run of digits
-		{ptr("Acme Widgets 4821"), ptr("acme widgets")},
-		{ptr("Acme Widgets 12 345"), ptr("acme widgets")},
-		{ptr("Acme 24 Widgets"), ptr("acme 24 widgets")},
+		{new("Acme Widgets 4821"), new("acme widgets")},
+		{new("Acme Widgets 12 345"), new("acme widgets")},
+		{new("Acme 24 Widgets"), new("acme 24 widgets")},
 		// collector prefix
-		{ptr("Collector Re Acme Widgets"), ptr("acme widgets")},
-		{ptr("collector re acme widgets ltd"), ptr("acme widgets")},
-		{ptr("Acme Re Widgets"), ptr("widgets")},
-		{ptr("Collector Re"), ptr("collector re")},
+		{new("Collector Re Acme Widgets"), new("acme widgets")},
+		{new("collector re acme widgets ltd"), new("acme widgets")},
+		{new("Acme Re Widgets"), new("widgets")},
+		{new("Collector Re"), new("collector re")},
 		// company suffixes
-		{ptr("Acme Widgets Ltd"), ptr("acme widgets")},
-		{ptr("Acme Widgets Limited"), ptr("acme widgets")},
-		{ptr("Acme Widgets PLC"), ptr("acme widgets")},
-		{ptr("Acme Widgets LLP"), ptr("acme widgets")},
-		{ptr("Acme Widgets Inc."), ptr("acme widgets")},
-		{ptr("Acme Widgets UK Ltd"), ptr("acme widgets")},
-		{ptr("Ltd Acme"), ptr("ltd acme")},
+		{new("Acme Widgets Ltd"), new("acme widgets")},
+		{new("Acme Widgets Limited"), new("acme widgets")},
+		{new("Acme Widgets PLC"), new("acme widgets")},
+		{new("Acme Widgets LLP"), new("acme widgets")},
+		{new("Acme Widgets Inc."), new("acme widgets")},
+		{new("Acme Widgets UK Ltd"), new("acme widgets")},
+		{new("Ltd Acme"), new("ltd acme")},
 		// the rules compose
-		{ptr("Collector RE Acme Widgets Ltd REF99887766 01NOV26 123"), ptr("acme widgets")},
+		{new("Collector RE Acme Widgets Ltd REF99887766 01NOV26 123"), new("acme widgets")},
 		// nothing left
-		{ptr(""), nil},
-		{ptr("   "), nil},
-		{ptr("!!! ---"), nil},
-		{ptr("REF123456 01NOV26 7788"), nil},
-		{ptr("Ltd"), nil},
+		{new(""), nil},
+		{new("   "), nil},
+		{new("!!! ---"), nil},
+		{new("REF123456 01NOV26 7788"), nil},
+		{new("Ltd"), nil},
 		{nil, nil},
 	}
 	for _, tc := range cases {

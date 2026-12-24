@@ -576,8 +576,6 @@ func date(s string) time.Time {
 	return d
 }
 
-func ptr[T any](v T) *T { return &v }
-
 func sameDay(a *time.Time, b time.Time) bool {
 	return a != nil && a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day()
 }

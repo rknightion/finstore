@@ -117,7 +117,7 @@ func TestSharedBankRefWithoutAnEndIsAMismatchUntilOneAccountEnds(t *testing.T) {
 		t.Fatal("coverage does not name the account the reference is shared with")
 	}
 
-	e.end("halifax-joint", ptr("2030-01-31"))
+	e.end("halifax-joint", new("2030-01-31"))
 	for _, a := range []store.Account{halifax, lloyds} {
 		if r := e.recon(a.ID); r.KnownException != nil {
 			t.Fatalf("%s still reported after the end: %+v", a.Slug, r)
@@ -154,7 +154,7 @@ func TestEndedAccountsLaterRowsAreHiddenAndALaterEntryReplacesTheDate(t *testing
 	if n := len(e.agentDates("halifax-joint")); n != 6 {
 		t.Fatalf("before the end agent.transactions shows %d halifax rows, want 6", n)
 	}
-	e.end("halifax-joint", ptr("2030-01-31"))
+	e.end("halifax-joint", new("2030-01-31"))
 	if a := e.account("halifax-joint"); a.EndedOn == nil || !sameDay(a.EndedOn, date("2030-01-31")) {
 		t.Fatalf("ended_on %v", a.EndedOn)
 	}
@@ -174,7 +174,7 @@ func TestEndedAccountsLaterRowsAreHiddenAndALaterEntryReplacesTheDate(t *testing
 	}
 
 	// A later entry for the same account replaces the date.
-	e.end("halifax-joint", ptr("2030-02-28"))
+	e.end("halifax-joint", new("2030-02-28"))
 	if d := e.agentDates("halifax-joint"); len(d) != 4 {
 		t.Fatalf("after moving the end agent.transactions shows halifax rows on %v", d)
 	}
@@ -197,7 +197,7 @@ func TestEndedStatementAccountRecordsNoGapAfterItsEnd(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.operator(ledger.EntryAccountAdd, ledger.AccountAdd{Slug: "halifax-joint", Type: "joint", Currency: "GBP", ExpectsImports: true})
-	e.end("halifax-joint", ptr("2030-01-31"))
+	e.end("halifax-joint", new("2030-01-31"))
 	e.importFile("halifax-joint", "halifax-pdf", halifaxPDF(time.January, 40000, halifaxRows(time.January), "11-22-33", "12345678"))
 	// March after a missing February, with a balance that does not follow: a gap for an open
 	// account, nothing for one that ended in January.
@@ -227,9 +227,9 @@ func TestEndedStatementAccountRecordsNoGapAfterItsEnd(t *testing.T) {
 func TestAccountEndForAnUnknownAccountOrABadDateIsSkipped(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "nobody", LastDate: ptr("2030-01-31")})
+	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "nobody", LastDate: new("2030-01-31")})
 	e.addFileAccount("bank-joint")
-	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "bank-joint", LastDate: ptr("31/01/2030")})
+	e.operator(ledger.EntryAccountEnd, ledger.AccountEnd{Slug: "bank-joint", LastDate: new("31/01/2030")})
 	if st := e.catchUp(); st.Unparseable != 2 {
 		t.Fatalf("stats %+v", st)
 	}
@@ -246,7 +246,7 @@ func TestAcceptedReasonReturnsWhenASharedBankRefClears(t *testing.T) {
 	e.accounts(fAcc{ID: "acc_1", Type: "current", BankRef: refA})
 	e.balance(2, "acc_1", 5)
 	e.balance(2, "acc_1", 5)
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: ptr(int64(5)), Reason: "made-up reason"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: new(int64(5)), Reason: "made-up reason"})
 	e.catchUp()
 	accID := wantAccountID(fakeSource, "acc_1")
 	if r := e.recon(accID); r.KnownException == nil || *r.KnownException != "made-up reason" || !*r.LastCheckOK {
@@ -258,7 +258,7 @@ func TestAcceptedReasonReturnsWhenASharedBankRefClears(t *testing.T) {
 	if r := e.recon(accID); r.KnownException == nil || *r.KnownException != "shared_bank_ref" || *r.LastCheckOK {
 		t.Fatalf("shared: %+v", r)
 	}
-	e.end("fake-other-current", ptr("2030-01-31"))
+	e.end("fake-other-current", new("2030-01-31"))
 	check := func(when string) {
 		t.Helper()
 		r := e.recon(accID)
@@ -276,7 +276,7 @@ func TestAcceptedReasonReturnsWhenASharedBankRefClears(t *testing.T) {
 func TestAccountEndedBeforeAllItsStatementsIsNotChecked(t *testing.T) {
 	t.Parallel()
 	e := cutOver(t)
-	e.end("halifax-joint", ptr("2029-12-31"))
+	e.end("halifax-joint", new("2029-12-31"))
 	r := e.recon(e.account("halifax-joint").ID)
 	if r.LastCheckOK != nil || r.LastCheckAt != nil || r.KnownException != nil || r.BreakCount != 0 {
 		t.Fatalf("reconciliation %+v, want no check", r)

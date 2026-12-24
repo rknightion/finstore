@@ -121,7 +121,7 @@ func newPotFixture(t *testing.T) potFixture {
 	balance := func(acc store.Account, rawSeq int64, at time.Time, minor int64) {
 		t.Helper()
 		if err := core.InsertBalanceSnapshot(ctx, store.BalanceSnapshot{AccountID: acc.ID, RawSeq: rawSeq, At: &at,
-			OnDate: ptr(day(at, 0)), BalanceMinor: minor, Currency: "GBP"}); err != nil {
+			OnDate: new(day(at, 0)), BalanceMinor: minor, Currency: "GBP"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -402,12 +402,12 @@ func TestPotReconciliation(t *testing.T) {
 		reason          string
 	}
 	wants := map[string]want{
-		"pot-match":     {"monzo-current", "default", ptr[int64](1450), 1450, 4, ptr[int64](0), "matches"},
-		"pot-savings":   {"monzo-current", "instant_access", ptr[int64](2037), 2000, 1, ptr[int64](37), "interest_not_listed"},
-		"pot-odd":       {"monzo-joint", "default", ptr[int64](900), 600, 1, ptr[int64](300), "unexplained"},
+		"pot-match":     {"monzo-current", "default", new(int64(1450)), 1450, 4, new(int64(0)), "matches"},
+		"pot-savings":   {"monzo-current", "instant_access", new(int64(2037)), 2000, 1, new(int64(37)), "interest_not_listed"},
+		"pot-odd":       {"monzo-joint", "default", new(int64(900)), 600, 1, new(int64(300)), "unexplained"},
 		"pot-nobalance": {"monzo-current", "default", nil, 0, 0, nil, "unexplained"},
-		"pot-closed":    {"monzo-joint", "default", ptr[int64](0), 500, 1, ptr[int64](-500), "unexplained"},
-		"pot-drained":   {"monzo-joint", "flexible_savings", ptr[int64](0), -10, 2, ptr[int64](10), "interest_not_listed"},
+		"pot-closed":    {"monzo-joint", "default", new(int64(0)), 500, 1, new(int64(-500)), "unexplained"},
+		"pot-drained":   {"monzo-joint", "flexible_savings", new(int64(0)), -10, 2, new(int64(10)), "interest_not_listed"},
 	}
 	eq := func(a, b *int64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 	for slug, w := range wants {

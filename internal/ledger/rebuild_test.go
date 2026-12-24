@@ -57,7 +57,7 @@ func scenario(e *env) {
 	e.catchUp()
 	e.respond(f, "/transactions", body(fBody{Transactions: []json.RawMessage{txA}}))
 	e.catchUp()
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: ptr(int64(3)), Reason: "made-up"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "fake-current", DiffMinor: new(int64(3)), Reason: "made-up"})
 	e.balance(5, "acc_2", 3)
 	e.balance(5, "acc_2", 3)
 	e.operator(ledger.EntryAccountAdd, ledger.AccountAdd{Slug: "bank-current", Type: "current", Currency: "GBP", Name: "Made-up", ExpectsImports: true})

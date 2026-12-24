@@ -111,7 +111,7 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 		run(statement, func(ctx context.Context, e Env) int { return Import(ctx, e, slug, FormatManualCSV, "made-up.csv") })
 	}
 	run("", func(ctx context.Context, e Env) int {
-		return AccountEnd(ctx, e, "bank-old", ptrTime(time.Date(2030, 3, 9, 0, 0, 0, 0, time.UTC)))
+		return AccountEnd(ctx, e, "bank-old", new(time.Date(2030, 3, 9, 0, 0, 0, 0, time.UTC)))
 	})
 
 	st, err := store.Open(ctx, cfg.DatabaseURL)
@@ -270,5 +270,3 @@ func TestStatusPublisherReportsTheDatabasesState(t *testing.T) {
 		t.Errorf("the overdue connect attempt has outcome %v, want expired", outcome)
 	}
 }
-
-func ptrTime(t time.Time) *time.Time { return &t }

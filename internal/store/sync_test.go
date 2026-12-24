@@ -114,7 +114,7 @@ func TestConsentCurrentAndTransitions(t *testing.T) {
 	}
 	err = pgx.BeginFunc(ctx, q, func(tx pgx.Tx) error {
 		if _, err := store.TransitionConsent(ctx, tx, first, store.ConsentTransition{To: store.ConsentReplaced,
-			At: t0.Add(time.Hour), Reason: ptr("reconnected")}); err != nil {
+			At: t0.Add(time.Hour), Reason: new("reconnected")}); err != nil {
 			return err
 		}
 		return store.SetCurrentConsent(ctx, tx, second)
@@ -175,7 +175,7 @@ func TestBackfillWindowsAndRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.FinishRun(ctx, q, id, store.RunResult{FinishedAt: s.Add(time.Minute), Outcome: "failed",
-		Requests: 3, RowsSeen: 9, ErrorCategory: ptr("timeout")}); err != nil {
+		Requests: 3, RowsSeen: 9, ErrorCategory: new("timeout")}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := store.GetRun(ctx, q, id)
@@ -264,7 +264,7 @@ func TestFinishRunOfAFinishedRunChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.FinishRun(ctx, q, id, store.RunResult{FinishedAt: s.Add(time.Minute), Outcome: "partial",
-		Requests: 3, RowsSeen: 9, ErrorCategory: ptr("history_failed")}); err != nil {
+		Requests: 3, RowsSeen: 9, ErrorCategory: new("history_failed")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.FinishRun(ctx, q, id, store.RunResult{FinishedAt: s.Add(time.Hour), Outcome: "ok",

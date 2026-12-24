@@ -150,7 +150,7 @@ func TestBalanceDifferenceFailsOnlyWhenTheNextReadingRepeatsIt(t *testing.T) {
 	}
 
 	// Accepting it passes this difference only.
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "lloyds-joint", DiffMinor: ptr(int64(500)), Reason: "made-up"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "lloyds-joint", DiffMinor: new(int64(500)), Reason: "made-up"})
 	e.catchUp()
 	if r := e.lloydsRecon(); r.LastCheckOK == nil || !*r.LastCheckOK {
 		t.Fatalf("accepted: %+v", r)

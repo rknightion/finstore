@@ -171,7 +171,7 @@ func TestAcceptDifferenceOnAFileAccountIsRefusedAndChangesNothing(t *testing.T) 
 	e.catchUp()
 	accID := wantAccountID(ledger.SourceManual, "bank-current")
 	before := e.recon(accID)
-	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "bank-current", DiffMinor: ptr(int64(-100)), Reason: "made-up"})
+	e.operator(ledger.EntryAcceptDifference, ledger.AcceptDifference{Slug: "bank-current", DiffMinor: new(int64(-100)), Reason: "made-up"})
 	if st := e.catchUp(); st.Unparseable != 1 {
 		t.Fatalf("stats %+v", st)
 	}
@@ -199,7 +199,7 @@ func TestRecomputedContinuityKeepsTheAcceptedDifferenceFields(t *testing.T) {
 	accID := wantAccountID(ledger.SourceManual, "bank-current")
 	// Only a store write can put these on a file account now; continuity must not clear them.
 	r := e.recon(accID)
-	r.KnownException, r.AcceptedDiffMinor = ptr("made-up"), ptr(int64(5))
+	r.KnownException, r.AcceptedDiffMinor = new("made-up"), new(int64(5))
 	if err := e.core().PutReconciliation(ctx, r); err != nil {
 		t.Fatal(err)
 	}
