@@ -79,18 +79,44 @@ func TestUnknownCommandAndNoCommandPrintUsage(t *testing.T) {
 	}
 }
 
-// A command run without its settings must name the missing variable and never start work.
+// A command run without its settings must name every missing variable without values and never start work.
 func TestCommandsNameTheMissingVariable(t *testing.T) {
-	cases := map[string][]string{
-		"FINSTORE_SUPERUSER_DATABASE_URL": {"bootstrap"},
-		"FINSTORE_OWNER_DATABASE_URL":     {"migrate"},
-		"FINSTORE_DATABASE_URL":           {"coverage"},
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{
+			args: []string{"bootstrap"},
+			want: []string{"FINSTORE_SUPERUSER_DATABASE_URL", "FINSTORE_APP_PASSWORD", "FINSTORE_OWNER_PASSWORD"},
+		},
+		{
+			args: []string{"migrate"},
+			want: []string{"FINSTORE_OWNER_DATABASE_URL"},
+		},
+		{
+			args: []string{"coverage"},
+			want: []string{"FINSTORE_DATABASE_URL"},
+		},
 	}
-	for variable, args := range cases {
-		code, _, errOut := runWith(t, nil, args...)
-		if code != 1 || !strings.Contains(errOut, variable) {
-			t.Errorf("%v: code %d, stderr %q, want 1 naming %s", args, code, errOut, variable)
+	for _, tc := range cases {
+		code, _, errOut := runWith(t, nil, tc.args...)
+		if code != 1 {
+			t.Errorf("%v: code %d, stderr %q, want 1", tc.args, code, errOut)
 		}
+		for _, variable := range tc.want {
+			if !strings.Contains(errOut, variable) {
+				t.Errorf("%v: stderr %q, want %s", tc.args, errOut, variable)
+			}
+		}
+	}
+
+	const canary = "SECRET-BOOTSTRAP-CANARY"
+	code, _, errOut := runWith(t, map[string]string{"FINSTORE_APP_PASSWORD": canary}, "bootstrap")
+	if code != 1 || !strings.Contains(errOut, "FINSTORE_SUPERUSER_DATABASE_URL") || !strings.Contains(errOut, "FINSTORE_OWNER_PASSWORD") {
+		t.Fatalf("partial bootstrap: code %d, stderr %q", code, errOut)
+	}
+	if strings.Contains(errOut, "FINSTORE_APP_PASSWORD") || strings.Contains(errOut, canary) {
+		t.Fatalf("partial bootstrap leaked set variable or value: %q", errOut)
 	}
 }
 

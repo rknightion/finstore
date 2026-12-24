@@ -235,19 +235,27 @@ var requirements = map[string][]string{
 	"healthcheck":  {},
 }
 
-// Require returns an error naming the first variable command needs and does
-// not have. It never includes a value.
+// Require returns an error naming every variable command needs and does not
+// have, in table order. It never includes a value.
 func (c Config) Require(command string) error {
 	names, ok := requirements[command]
 	if !ok {
 		return fmt.Errorf("unknown command %q", command)
 	}
+	var missing []string
 	for _, name := range names {
 		if c.value(name) == "" {
-			return fmt.Errorf("%s is required by %s", name, command)
+			missing = append(missing, name)
 		}
 	}
-	return nil
+	switch len(missing) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("%s is required by %s", missing[0], command)
+	default:
+		return fmt.Errorf("%s are required by %s", strings.Join(missing, ", "), command)
+	}
 }
 
 func (c Config) value(name string) string {

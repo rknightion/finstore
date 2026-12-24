@@ -241,6 +241,9 @@ func TestRejectionsNameEachRejectedFileInOrder(t *testing.T) {
 	if st.FilesRejected != 4 || st.TransactionsCreated != 0 || !reflect.DeepEqual(st.Rejections, want) {
 		t.Fatalf("rejections %v (%d), want %v", st.Rejections, st.FilesRejected, want)
 	}
+	if len(st.RejectionErrors) != 4 || st.RejectionErrors[0] != nil || st.RejectionErrors[1] != nil || st.RejectionErrors[2] != nil || st.RejectionErrors[3] == nil {
+		t.Fatalf("rejection errors = %v, want nil for first 3 and non-nil for check_failed", st.RejectionErrors)
+	}
 	if n := e.countTxns(wantAccountID(fakeSource, "acc_1")); n != 0 {
 		t.Fatalf("%d rows stored on an API account from a rejected file", n)
 	}

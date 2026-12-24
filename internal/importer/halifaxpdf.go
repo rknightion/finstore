@@ -53,7 +53,7 @@ type line struct {
 func ParseHalifaxPDF(data []byte) (*Statement, error) {
 	texts, err := pdftext.Read(data)
 	if err != nil {
-		return nil, fmt.Errorf("importer: reading pdf: %w", err)
+		return nil, fmt.Errorf("%w: reading pdf: %w", ErrFormat, err)
 	}
 	lines := groupLines(texts)
 	first := -1

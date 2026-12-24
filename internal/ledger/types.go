@@ -503,6 +503,10 @@ type Stats struct {
 	// child_key_shared, or bad_transaction (a row the schema would refuse). They are the words the
 	// skip log uses.
 	Rejections []string
+	// RejectionErrors holds the underlying error for each rejected file, in the same order as
+	// Rejections (nil when a rejection has no underlying error). It is for operator diagnostics
+	// on stderr only and is never logged or exported in telemetry.
+	RejectionErrors []error
 	// PendingSnapshots counts the pending snapshots applied and PendingSkipped the rows their
 	// normaliser left out.
 	PendingSnapshots int

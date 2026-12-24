@@ -210,9 +210,11 @@ const (
 
 // skip is returned by an apply function for a row that is counted and skipped: its writes are
 // rolled back and last_seq still advances past it. category is a fixed word, never data.
+// err holds the underlying normaliser error for stderr diagnostics only; logSkip never reads it.
 type skip struct {
 	outcome  string
 	category string
+	err      error
 }
 
 func (s *skip) Error() string { return "ledger: row " + s.outcome + ": " + s.category }
@@ -221,6 +223,9 @@ func unparseable(category string) error {
 	return &skip{outcome: outcomeUnparseable, category: category}
 }
 func rejected(category string) error { return &skip{outcome: outcomeRejected, category: category} }
+func rejectedErr(category string, err error) error {
+	return &skip{outcome: outcomeRejected, category: category, err: err}
+}
 
 // step applies one raw row and advances last_seq past it, in one transaction (a savepoint when q
 // is a transaction). The row's own writes run in a nested savepoint so that a skipped row leaves
@@ -248,6 +253,7 @@ func (l *Ledger) step(ctx context.Context, q store.DBTX, schema string, row stor
 			if skipped.outcome == outcomeRejected {
 				rs.FilesRejected++
 				rs.Rejections = append(rs.Rejections, skipped.category)
+				rs.RejectionErrors = append(rs.RejectionErrors, skipped.err)
 			} else {
 				rs.Unparseable++
 			}
@@ -310,6 +316,7 @@ func (s *Stats) add(o Stats) {
 	s.MandatesReturned += o.MandatesReturned
 	s.FilesRejected += o.FilesRejected
 	s.Rejections = append(s.Rejections, o.Rejections...)
+	s.RejectionErrors = append(s.RejectionErrors, o.RejectionErrors...)
 	s.PendingSnapshots += o.PendingSnapshots
 	s.PendingSkipped += o.PendingSkipped
 	for source, n := range o.CardsUnlisted {

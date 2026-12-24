@@ -112,6 +112,31 @@ func rejectionText(category string, investment bool) string {
 	}
 }
 
+// rejectionDetail returns the fixed, file-data-free refusal reason for stderr when a normaliser
+// returned a recognised importer error; other errors return "" so unexpected errors never echo
+// file input.
+func rejectionDetail(category string, err error) string {
+	if category != "check_failed" || err == nil {
+		return ""
+	}
+	var ce *importer.CheckError
+	if errors.As(err, &ce) {
+		return strings.TrimPrefix(ce.Error(), "importer: ")
+	}
+	var fe *importer.FidelityCSVError
+	if errors.As(err, &fe) {
+		return strings.TrimPrefix(fe.Error(), "importer: ")
+	}
+	var fte *importer.FreetradeCSVError
+	if errors.As(err, &fte) {
+		return strings.TrimPrefix(fte.Error(), "importer: ")
+	}
+	if errors.Is(err, importer.ErrFormat) {
+		return strings.TrimPrefix(strings.TrimPrefix(err.Error(), "importer: unreadable statement: "), "importer: ")
+	}
+	return ""
+}
+
 // Env is what a command runs with.
 type Env struct {
 	Cfg    config.Config
@@ -712,9 +737,17 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 			if len(stats.Rejections) > 0 {
 				category = stats.Rejections[len(stats.Rejections)-1]
 			}
+			var reasonErr error
+			if len(stats.RejectionErrors) > 0 {
+				reasonErr = stats.RejectionErrors[len(stats.RejectionErrors)-1]
+			}
 			result.Outcome, result.ErrorCategory = "failed", &category
 			code = ExitRejected
-			message = "rejected: " + rejectionText(category, investment) + " Nothing was imported. The file itself is kept."
+			message = "rejected: " + rejectionText(category, investment)
+			if detail := rejectionDetail(category, reasonErr); detail != "" {
+				message += " Reason: " + detail + "."
+			}
+			message += " Nothing was imported. The file itself is kept."
 		} else if investment {
 			imp, err := core.GetInvestmentImport(ctx, seq)
 			if err != nil {

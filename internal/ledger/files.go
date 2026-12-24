@@ -50,7 +50,7 @@ func (a *applier) importFile(ctx context.Context, f *store.ImportFile) error {
 	}
 	fr, err := n.NormaliseFile(File{Seq: f.Seq, AccountSlug: f.AccountSlug, Format: f.Format, Body: f.Body})
 	if err != nil {
-		return rejected("check_failed")
+		return rejectedErr("check_failed", err)
 	}
 	fr = sanitiseFileResult(fr)
 	if fr.FirstDate.IsZero() || fr.LastDate.IsZero() || fr.LastDate.Before(fr.FirstDate) {
