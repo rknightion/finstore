@@ -397,8 +397,10 @@ func TestAdapterMapsTheStoresTypes(t *testing.T) {
 					Currency: "GBP", Closed: true, EndedOn: str("2030-03-02"),
 				}},
 				Sources: []store.SyncStatusRow{
-					{Source: "monzo", ConsentState: str("active"), ApprovedAt: &at, ExpectedExpiryAt: &at, DaysToExpiry: &days, LastSyncOKAt: &at,
-						LastRunOutcome: str("ok"), LastImportAt: map[string]*time.Time{"stmt": &at, "none": nil}},
+					{Source: "monzo", ConsentState: str("lost"), EndReason: str("access_denied"), ApprovedAt: &at,
+						ExpectedExpiryAt: &at, DaysToExpiry: &days, LastSyncOKAt: &at,
+						LastRunOutcome: str("failed"), LastRunErrorCategory: str("timeout"),
+						LastImportAt: map[string]*time.Time{"stmt": &at, "none": nil}},
 					{Source: "manual"},
 				},
 			}, nil
@@ -435,11 +437,14 @@ func TestAdapterMapsTheStoresTypes(t *testing.T) {
 	}
 	s0, s1 := ov.Sources[0], ov.Sources[1]
 	const utc = "2030-03-04T03:06:07Z"
-	if *s0.ApprovedAt != utc || *s0.ExpectedExpiryAt != utc || *s0.LastSyncOKAt != utc || *s0.DaysToExpiry != 12 || *s0.ConsentState != "active" ||
-		*s0.LastRunOutcome != "ok" || s0.LastImportAt == nil || *(*s0.LastImportAt)["stmt"] != utc || (*s0.LastImportAt)["none"] != nil {
+	if *s0.ApprovedAt != utc || *s0.ExpectedExpiryAt != utc || *s0.LastSyncOKAt != utc || *s0.DaysToExpiry != 12 || *s0.ConsentState != "lost" ||
+		s0.EndReason == nil || *s0.EndReason != "access_denied" ||
+		*s0.LastRunOutcome != "failed" || s0.LastRunErrorCategory == nil || *s0.LastRunErrorCategory != "timeout" ||
+		s0.LastImportAt == nil || *(*s0.LastImportAt)["stmt"] != utc || (*s0.LastImportAt)["none"] != nil {
 		t.Errorf("source = %+v", s0)
 	}
-	if s1.Source != "manual" || s1.ConsentState != nil || s1.LastImportAt != nil || s1.ApprovedAt != nil || s1.DaysToExpiry != nil {
+	if s1.Source != "manual" || s1.ConsentState != nil || s1.EndReason != nil || s1.LastRunErrorCategory != nil ||
+		s1.LastImportAt != nil || s1.ApprovedAt != nil || s1.DaysToExpiry != nil {
 		t.Errorf("a source with nothing = %+v", s1)
 	}
 

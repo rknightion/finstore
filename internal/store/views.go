@@ -64,14 +64,16 @@ type CoverageRow struct {
 
 // SyncStatusRow is a row of agent.sync_status.
 type SyncStatusRow struct {
-	Source           string                `json:"source"`
-	ConsentState     *string               `json:"consent_state"`
-	ApprovedAt       *time.Time            `json:"approved_at"`
-	ExpectedExpiryAt *time.Time            `json:"expected_expiry_at"`
-	DaysToExpiry     *int                  `json:"days_to_expiry"`
-	LastSyncOKAt     *time.Time            `json:"last_sync_ok_at"`
-	LastRunOutcome   *string               `json:"last_run_outcome"`
-	LastImportAt     map[string]*time.Time `json:"last_import_at"` // slug to time; nil when the source has no file-fed account
+	Source               string                `json:"source"`
+	ConsentState         *string               `json:"consent_state"`
+	EndReason            *string               `json:"end_reason"`
+	ApprovedAt           *time.Time            `json:"approved_at"`
+	ExpectedExpiryAt     *time.Time            `json:"expected_expiry_at"`
+	DaysToExpiry         *int                  `json:"days_to_expiry"`
+	LastSyncOKAt         *time.Time            `json:"last_sync_ok_at"`
+	LastRunOutcome       *string               `json:"last_run_outcome"`
+	LastRunErrorCategory *string               `json:"last_run_error_category"`
+	LastImportAt         map[string]*time.Time `json:"last_import_at"` // slug to time; nil when the source has no file-fed account
 }
 
 // Coverage reads agent.coverage, ordered by account slug.
@@ -130,16 +132,16 @@ func decodeGaps(b []byte) ([]Gap, error) {
 
 // SyncStatus reads agent.sync_status, ordered by source.
 func SyncStatus(ctx context.Context, q DBTX) ([]SyncStatusRow, error) {
-	rows, err := q.Query(ctx, `SELECT source, consent_state, approved_at, expected_expiry_at, days_to_expiry,
-		last_sync_ok_at, last_run_outcome, last_import_at FROM agent.sync_status ORDER BY source`)
+	rows, err := q.Query(ctx, `SELECT source, consent_state, end_reason, approved_at, expected_expiry_at, days_to_expiry,
+		last_sync_ok_at, last_run_outcome, last_run_error_category, last_import_at FROM agent.sync_status ORDER BY source`)
 	if err != nil {
 		return nil, fmt.Errorf("store: read sync status: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (SyncStatusRow, error) {
 		var s SyncStatusRow
 		var imports []byte
-		if err := r.Scan(&s.Source, &s.ConsentState, &s.ApprovedAt, &s.ExpectedExpiryAt, &s.DaysToExpiry,
-			&s.LastSyncOKAt, &s.LastRunOutcome, &imports); err != nil {
+		if err := r.Scan(&s.Source, &s.ConsentState, &s.EndReason, &s.ApprovedAt, &s.ExpectedExpiryAt, &s.DaysToExpiry,
+			&s.LastSyncOKAt, &s.LastRunOutcome, &s.LastRunErrorCategory, &imports); err != nil {
 			return s, err
 		}
 		if imports != nil {

@@ -9,7 +9,8 @@ reader: operator
 This page covers connecting Monzo through the Monzo Developer API, what the first connection fetches and when the connection ends. Register the OAuth client first (step 2 of [Getting started](getting-started.md#set-up)).
 
 Press "Connect Monzo" on the status page. Monzo emails a link; following it returns to the service,
-and Monzo then asks for approval in its app.
+and Monzo then asks for approval in its app. While awaiting approval, the status page prompts you to
+approve in the bank app and refreshes every 10 seconds.
 
 Three things about Monzo shape this flow:
 
@@ -24,7 +25,7 @@ Three things about Monzo shape this flow:
   nothing.
 - **A connection ends about 90 days after approval.** The status page and the
   `finstore.consent.expiry.time` metric show when. Once a consent is lost or expired the status
-  page shows no expiry date and no days left. Reconnecting takes a minute and also refetches
+  page shows why, with no expiry date and no days left. Reconnecting takes a minute and also refetches
   the full history.
 
 After the first minutes, Monzo serves only the last 90 days. The service syncs the last 7 days every

@@ -490,17 +490,19 @@ func (s *Server) complete(ctx context.Context, w http.ResponseWriter, r *http.Re
 }
 
 type pageSource struct {
-	Name         string
-	Label        string
-	ConnectPath  string
-	Notice       string
-	ConsentState string
-	ApprovedAt   string
-	ExpiresAt    string
-	DaysToExpiry string
-	LastSyncOK   string
-	LastOutcome  string
-	Connected    bool
+	Name          string
+	Label         string
+	ConnectPath   string
+	Notice        string
+	ConsentState  string
+	ConsentDetail string
+	PendingNote   string
+	ApprovedAt    string
+	ExpiresAt     string
+	DaysToExpiry  string
+	LastSyncOK    string
+	LastOutcome   string
+	Connected     bool
 }
 
 type pageGap struct{ From, To, Reason string }
@@ -517,6 +519,7 @@ type page struct {
 	CSS       template.CSS
 	Generated string
 	Zone      string
+	Refresh   bool
 	Sources   []pageSource
 	Accounts  []pageAccount
 }
@@ -578,16 +581,17 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	for _, cfg := range s.opts.Sources {
 		row := rows[cfg.Name]
 		ps := pageSource{
-			Name:         cfg.Name,
-			Label:        cfg.Label,
-			ConnectPath:  cfg.ConnectPath,
-			Notice:       cfg.ConnectNotice,
-			ConsentState: "not connected",
-			ApprovedAt:   s.when(row.ApprovedAt),
-			ExpiresAt:    dash,
-			DaysToExpiry: dash,
-			LastSyncOK:   s.when(row.LastSyncOKAt),
-			LastOutcome:  dash,
+			Name:          cfg.Name,
+			Label:         cfg.Label,
+			ConnectPath:   cfg.ConnectPath,
+			Notice:        cfg.ConnectNotice,
+			ConsentState:  "not connected",
+			ConsentDetail: consentEndReason(row.ConsentState, row.EndReason),
+			ApprovedAt:    s.when(row.ApprovedAt),
+			ExpiresAt:     dash,
+			DaysToExpiry:  dash,
+			LastSyncOK:    s.when(row.LastSyncOKAt),
+			LastOutcome:   dash,
 		}
 		if !consentEnded(row.ConsentState) {
 			ps.ExpiresAt = s.when(row.ExpectedExpiryAt)
@@ -595,7 +599,13 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		if row.ConsentState != nil {
 			ps.ConsentState = strings.ReplaceAll(*row.ConsentState, "_", " ")
 			ps.Connected = true
-			ps.Notice = cfg.ReconnectNotice
+			if *row.ConsentState == store.ConsentActive || *row.ConsentState == store.ConsentAwaitingApproval {
+				ps.Notice = cfg.ReconnectNotice
+			}
+			if *row.ConsentState == store.ConsentAwaitingApproval {
+				p.Refresh = true
+				ps.PendingNote = "Approve the connection in the bank app. This page refreshes every 10 seconds."
+			}
 		}
 		// A consent that has ended has no expiry to look forward to: no date, and no days left
 		// (the view counts them down below zero for an expired one).
@@ -604,6 +614,10 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.LastRunOutcome != nil {
 			ps.LastOutcome = *row.LastRunOutcome
+			if (*row.LastRunOutcome == "failed" || *row.LastRunOutcome == "partial") &&
+				row.LastRunErrorCategory != nil && *row.LastRunErrorCategory != "" {
+				ps.LastOutcome += " (" + *row.LastRunErrorCategory + ")"
+			}
 		}
 		p.Sources = append(p.Sources, ps)
 	}
@@ -634,6 +648,28 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 // consentEnded reports whether state is a consent that was lost or has expired.
 func consentEnded(state *string) bool {
 	return state != nil && (*state == store.ConsentLost || *state == store.ConsentExpired)
+}
+
+var consentEndReasons = map[string]string{
+	string(consent.ReasonInsufficientPermissions): "the bank did not grant all required permissions",
+	string(consent.ReasonRefreshRejected):         "the bank rejected the token refresh",
+	string(consent.ReasonApprovalTimeout):         "approval in the bank app timed out",
+	string(consent.ReasonTokenMissing):            "the stored token is missing",
+	string(consent.ReasonAccessDenied):            "the bank denied access",
+	"expected_expiry_passed":                      "the consent reached its expiry date",
+	"reconnected":                                 "replaced by a new connection",
+}
+
+// consentEndReason returns a plain-worded reason when a consent has ended, or "" when none is
+// recorded or the consent has not ended. Unknown reasons map to a fixed fallback.
+func consentEndReason(state, reason *string) string {
+	if !consentEnded(state) || reason == nil || *reason == "" {
+		return ""
+	}
+	if msg, ok := consentEndReasons[*reason]; ok {
+		return msg
+	}
+	return "reason unknown"
 }
 
 func (s *Server) statusFailed(w http.ResponseWriter, r *http.Request) {

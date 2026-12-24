@@ -352,7 +352,8 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"Connect Monzo<", `action="/connect/monzo"`,
 		"Lloyds (TrueLayer) connection", "Connect Lloyds (TrueLayer)", `action="/connect/truelayer/ob-lloyds"`,
-		"Monzo (TrueLayer) connection", "Reconnect Monzo (TrueLayer)", `action="/connect/truelayer/ob-monzo"`, ">lost<",
+		"Monzo (TrueLayer) connection", "Reconnect Monzo (TrueLayer)", `action="/connect/truelayer/ob-monzo"`,
+		"<dt>Consent</dt><dd>lost (the stored token is missing)</dd>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("first status page lacks %q", want)
@@ -553,7 +554,7 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 		}
 	}
 	page = body(t, w.get("/", true))
-	if !strings.Contains(page, "Reconnect Lloyds (TrueLayer)") || !strings.Contains(page, "Reconnect Monzo (TrueLayer)") || strings.Contains(page, ">lost<") {
+	if !strings.Contains(page, "Reconnect Lloyds (TrueLayer)") || !strings.Contains(page, "Reconnect Monzo (TrueLayer)") || strings.Contains(page, "<dt>Consent</dt><dd>lost") {
 		t.Fatalf("status page after both TrueLayer connects:\n%s", page)
 	}
 

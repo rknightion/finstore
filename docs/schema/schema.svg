@@ -1092,20 +1092,23 @@
 <!-- agent.sync_status -->
 <g id="node24" class="node">
 <title>agent.sync_status</title>
-<polygon fill="#efefef" stroke="none" points="8108.24,-2114.8 8108.24,-2150.4 8413.27,-2150.4 8413.27,-2114.8 8108.24,-2114.8"/>
-<polygon fill="none" stroke="black" points="8108.24,-2114.8 8108.24,-2150.4 8413.27,-2150.4 8413.27,-2114.8 8108.24,-2114.8"/>
-<text text-anchor="start" x="8160.18" y="-2128.2" font-family="Arial Bold" font-size="18.00">agent.sync_status</text>
-<text text-anchor="start" x="8286.66" y="-2128.2" font-family="Arial" font-size="14.00">    </text>
-<text text-anchor="start" x="8317.77" y="-2128.2" font-family="Arial" font-size="14.00" fill="#666666">[VIEW]</text>
+<polygon fill="#efefef" stroke="none" points="8108.24,-2145.6 8108.24,-2181.2 8413.27,-2181.2 8413.27,-2145.6 8108.24,-2145.6"/>
+<polygon fill="none" stroke="black" points="8108.24,-2145.6 8108.24,-2181.2 8413.27,-2181.2 8413.27,-2145.6 8108.24,-2145.6"/>
+<text text-anchor="start" x="8160.18" y="-2159" font-family="Arial Bold" font-size="18.00">agent.sync_status</text>
+<text text-anchor="start" x="8286.66" y="-2159" font-family="Arial" font-size="14.00">    </text>
+<text text-anchor="start" x="8317.77" y="-2159" font-family="Arial" font-size="14.00" fill="#666666">[VIEW]</text>
+<polygon fill="none" stroke="black" points="8108.24,-2114.8 8108.24,-2145.6 8413.27,-2145.6 8413.27,-2114.8 8108.24,-2114.8"/>
+<text text-anchor="start" x="8115.24" y="-2127" font-family="Arial" font-size="14.00">approved_at </text>
+<text text-anchor="start" x="8196.97" y="-2127" font-family="Arial" font-size="14.00" fill="#666666">[timestamp with time zone]</text>
 <polygon fill="none" stroke="black" points="8108.24,-2084 8108.24,-2114.8 8413.27,-2114.8 8413.27,-2084 8108.24,-2084"/>
-<text text-anchor="start" x="8115.24" y="-2096.2" font-family="Arial" font-size="14.00">approved_at </text>
-<text text-anchor="start" x="8196.97" y="-2096.2" font-family="Arial" font-size="14.00" fill="#666666">[timestamp with time zone]</text>
+<text text-anchor="start" x="8115.24" y="-2096.2" font-family="Arial" font-size="14.00">consent_state </text>
+<text text-anchor="start" x="8206.3" y="-2096.2" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
 <polygon fill="none" stroke="black" points="8108.24,-2053.2 8108.24,-2084 8413.27,-2084 8413.27,-2053.2 8108.24,-2053.2"/>
-<text text-anchor="start" x="8115.24" y="-2065.4" font-family="Arial" font-size="14.00">consent_state </text>
-<text text-anchor="start" x="8206.3" y="-2065.4" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
+<text text-anchor="start" x="8115.24" y="-2065.4" font-family="Arial" font-size="14.00">days_to_expiry </text>
+<text text-anchor="start" x="8213.3" y="-2065.4" font-family="Arial" font-size="14.00" fill="#666666">[integer]</text>
 <polygon fill="none" stroke="black" points="8108.24,-2022.4 8108.24,-2053.2 8413.27,-2053.2 8413.27,-2022.4 8108.24,-2022.4"/>
-<text text-anchor="start" x="8115.24" y="-2034.6" font-family="Arial" font-size="14.00">days_to_expiry </text>
-<text text-anchor="start" x="8213.3" y="-2034.6" font-family="Arial" font-size="14.00" fill="#666666">[integer]</text>
+<text text-anchor="start" x="8115.24" y="-2034.6" font-family="Arial" font-size="14.00">end_reason </text>
+<text text-anchor="start" x="8193.08" y="-2034.6" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
 <polygon fill="none" stroke="black" points="8108.24,-1991.6 8108.24,-2022.4 8413.27,-2022.4 8413.27,-1991.6 8108.24,-1991.6"/>
 <text text-anchor="start" x="8115.24" y="-2003.8" font-family="Arial" font-size="14.00">expected_expiry_at </text>
 <text text-anchor="start" x="8240.55" y="-2003.8" font-family="Arial" font-size="14.00" fill="#666666">[timestamp with time zone]</text>
@@ -1113,14 +1116,17 @@
 <text text-anchor="start" x="8115.24" y="-1973" font-family="Arial" font-size="14.00">last_import_at </text>
 <text text-anchor="start" x="8207.06" y="-1973" font-family="Arial" font-size="14.00" fill="#666666">[jsonb]</text>
 <polygon fill="none" stroke="black" points="8108.24,-1930 8108.24,-1960.8 8413.27,-1960.8 8413.27,-1930 8108.24,-1930"/>
-<text text-anchor="start" x="8115.24" y="-1942.2" font-family="Arial" font-size="14.00">last_run_outcome </text>
-<text text-anchor="start" x="8230.42" y="-1942.2" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
+<text text-anchor="start" x="8115.24" y="-1942.2" font-family="Arial" font-size="14.00">last_run_error_category </text>
+<text text-anchor="start" x="8267.77" y="-1942.2" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
 <polygon fill="none" stroke="black" points="8108.24,-1899.2 8108.24,-1930 8413.27,-1930 8413.27,-1899.2 8108.24,-1899.2"/>
-<text text-anchor="start" x="8115.24" y="-1911.4" font-family="Arial" font-size="14.00">last_sync_ok_at </text>
-<text text-anchor="start" x="8219.53" y="-1911.4" font-family="Arial" font-size="14.00" fill="#666666">[timestamp with time zone]</text>
+<text text-anchor="start" x="8115.24" y="-1911.4" font-family="Arial" font-size="14.00">last_run_outcome </text>
+<text text-anchor="start" x="8230.42" y="-1911.4" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
 <polygon fill="none" stroke="black" points="8108.24,-1868.4 8108.24,-1899.2 8413.27,-1899.2 8413.27,-1868.4 8108.24,-1868.4"/>
-<text text-anchor="start" x="8115.24" y="-1880.6" font-family="Arial" font-size="14.00">source </text>
-<text text-anchor="start" x="8161.15" y="-1880.6" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
+<text text-anchor="start" x="8115.24" y="-1880.6" font-family="Arial" font-size="14.00">last_sync_ok_at </text>
+<text text-anchor="start" x="8219.53" y="-1880.6" font-family="Arial" font-size="14.00" fill="#666666">[timestamp with time zone]</text>
+<polygon fill="none" stroke="black" points="8108.24,-1837.6 8108.24,-1868.4 8413.27,-1868.4 8413.27,-1837.6 8108.24,-1837.6"/>
+<text text-anchor="start" x="8115.24" y="-1849.8" font-family="Arial" font-size="14.00">source </text>
+<text text-anchor="start" x="8161.15" y="-1849.8" font-family="Arial" font-size="14.00" fill="#666666">[text]</text>
 </g>
 <!-- agent.transaction_history -->
 <g id="node25" class="node">

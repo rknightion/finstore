@@ -516,14 +516,14 @@ func (r *Reader) Overview(ctx context.Context) (Overview, error) {
 		return Overview{}, errors.New("store: overview: more accounts than one read returns")
 	}
 	sources, _, err := read(ctx, r, `
-		SELECT source, consent_state, approved_at, expected_expiry_at, days_to_expiry,
-		       last_sync_ok_at, last_run_outcome, last_import_at
+		SELECT source, consent_state, end_reason, approved_at, expected_expiry_at, days_to_expiry,
+		       last_sync_ok_at, last_run_outcome, last_run_error_category, last_import_at
 		FROM agent.sync_status ORDER BY source`, nil, limits, nil, nil,
 		func(rows pgx.Rows, _ *pgtype.Map) (SyncStatusRow, error) {
 			var s SyncStatusRow
 			var imports []byte
-			if err := rows.Scan(&s.Source, &s.ConsentState, &s.ApprovedAt, &s.ExpectedExpiryAt, &s.DaysToExpiry,
-				&s.LastSyncOKAt, &s.LastRunOutcome, &imports); err != nil {
+			if err := rows.Scan(&s.Source, &s.ConsentState, &s.EndReason, &s.ApprovedAt, &s.ExpectedExpiryAt, &s.DaysToExpiry,
+				&s.LastSyncOKAt, &s.LastRunOutcome, &s.LastRunErrorCategory, &imports); err != nil {
 				return s, err
 			}
 			if imports != nil {
