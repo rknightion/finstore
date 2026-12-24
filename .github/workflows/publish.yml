@@ -12,20 +12,25 @@ on:
 permissions: {}
 
 concurrency:
-  # Serialise valid main publishes (cancel-in-progress: false). Rejected workflow_run or
-  # non-main dispatches get a per-run group so a failed CI run cannot evict a queued publish.
-  group: publish-${{ ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.ref || format('noop-{0}', github.run_id) }}
+  # Serialise valid main publishes (cancel-in-progress: false). Rejected or superseded
+  # workflow_run triggers and non-main dispatches get a per-run group so they cannot
+  # evict a queued valid publish.
+  group: publish-${{ ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha == github.sha) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && github.ref || format('noop-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
   metadata:
     name: resolve build metadata
+    # Require head_sha == github.sha on workflow_run: skips commits superseded by a newer
+    # push to main, and keeps container-publish's merge job (which derives main-<sha> tags
+    # from github.sha) aligned with the exact CI-verified commit.
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository) ||
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha) ||
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
@@ -56,7 +61,8 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_repository.full_name == github.repository) ||
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha) ||
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main')
     permissions:
