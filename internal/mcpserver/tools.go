@@ -148,13 +148,15 @@ type Account struct {
 
 // SyncSource is one row of agent.sync_status.
 type SyncSource struct {
-	Source           string  `json:"source"`
-	ConsentState     *string `json:"consent_state"`
-	ApprovedAt       *string `json:"approved_at" jsonschema:"RFC 3339"`
-	ExpectedExpiryAt *string `json:"expected_expiry_at" jsonschema:"RFC 3339"`
-	DaysToExpiry     *int64  `json:"days_to_expiry"`
-	LastSyncOKAt     *string `json:"last_sync_ok_at" jsonschema:"RFC 3339"`
-	LastRunOutcome   *string `json:"last_run_outcome"`
+	Source               string  `json:"source"`
+	ConsentState         *string `json:"consent_state"`
+	EndReason            *string `json:"end_reason"`
+	ApprovedAt           *string `json:"approved_at" jsonschema:"RFC 3339"`
+	ExpectedExpiryAt     *string `json:"expected_expiry_at" jsonschema:"RFC 3339"`
+	DaysToExpiry         *int64  `json:"days_to_expiry"`
+	LastSyncOKAt         *string `json:"last_sync_ok_at" jsonschema:"RFC 3339"`
+	LastRunOutcome       *string `json:"last_run_outcome"`
+	LastRunErrorCategory *string `json:"last_run_error_category"`
 	// LastImportAt is a pointer so that its schema allows null: a source with no file-fed account
 	// has none.
 	LastImportAt *map[string]*string `json:"last_import_at" jsonschema:"account slug to the time of its latest import (RFC 3339), null for a source with no file-fed account"`

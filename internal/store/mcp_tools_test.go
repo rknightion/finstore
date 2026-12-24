@@ -681,3 +681,98 @@ func TestSearchAndSummaryAcceptRealSlugs(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncStatusAndOverviewReturnEndReasonAndLastRunErrorCategory(t *testing.T) {
+	f := newToolFixture(t, nil)
+	ctx := context.Background()
+	q := openStore(t, f.c.app).DB()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	// Lost consent with access_denied + failed run with consent_lost.
+	lostID, err := store.CreateConsent(ctx, q, "truelayer:ob-lloyds", now.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetCurrentConsent(ctx, q, lostID); err != nil {
+		t.Fatal(err)
+	}
+	expiry := now.Add(90 * 24 * time.Hour)
+	if _, err := store.TransitionConsent(ctx, q, lostID, store.ConsentTransition{
+		To: store.ConsentActive, At: now.Add(-time.Hour), ExpectedExpiryAt: &expiry,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lostReason := "access_denied"
+	if _, err := store.TransitionConsent(ctx, q, lostID, store.ConsentTransition{
+		To: store.ConsentLost, At: now, Reason: &lostReason,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := store.StartRun(ctx, q, "truelayer:ob-lloyds", "sync", now.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := "consent_lost"
+	if err := store.FinishRun(ctx, q, runID, store.RunResult{
+		FinishedAt: now, Outcome: "failed", ErrorCategory: &cat,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active consent + ok run (no end_reason, no error_category).
+	okID, err := store.CreateConsent(ctx, q, "monzo", now.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetCurrentConsent(ctx, q, okID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TransitionConsent(ctx, q, okID, store.ConsentTransition{
+		To: store.ConsentActive, At: now.Add(-time.Hour), ExpectedExpiryAt: &expiry,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	okRunID, err := store.StartRun(ctx, q, "monzo", "hourly", now.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishRun(ctx, q, okRunID, store.RunResult{
+		FinishedAt: now, Outcome: "ok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(name string, rows []store.SyncStatusRow) {
+		t.Helper()
+		bySource := map[string]store.SyncStatusRow{}
+		for _, r := range rows {
+			bySource[r.Source] = r
+		}
+		lloyds := bySource["truelayer:ob-lloyds"]
+		if lloyds.EndReason == nil || *lloyds.EndReason != "access_denied" {
+			t.Errorf("%s lloyds EndReason = %v, want access_denied", name, lloyds.EndReason)
+		}
+		if lloyds.LastRunErrorCategory == nil || *lloyds.LastRunErrorCategory != "consent_lost" {
+			t.Errorf("%s lloyds LastRunErrorCategory = %v, want consent_lost", name, lloyds.LastRunErrorCategory)
+		}
+		monzo := bySource["monzo"]
+		if monzo.EndReason != nil {
+			t.Errorf("%s monzo EndReason = %v, want nil", name, monzo.EndReason)
+		}
+		if monzo.LastRunErrorCategory != nil {
+			t.Errorf("%s monzo LastRunErrorCategory = %v, want nil", name, monzo.LastRunErrorCategory)
+		}
+	}
+
+	statuses, err := store.SyncStatus(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("SyncStatus", statuses)
+
+	ov, err := f.r.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("Overview", ov.Sources)
+}

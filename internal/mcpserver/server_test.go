@@ -197,7 +197,8 @@ var (
 			ReconciliationState: "reconciled", ReconciledThrough: sp("2030-03-01"),
 			Gaps: []Gap{{From: sp("2030-02-01"), To: sp("2030-02-03"), Reason: "no completed fetch covers this period"}},
 		}},
-		Sources: []SyncSource{{Source: "monzo", ConsentState: sp("active"), LastRunOutcome: sp("ok"),
+		Sources: []SyncSource{{Source: "monzo", ConsentState: sp("lost"), EndReason: sp("access_denied"),
+			LastRunOutcome: sp("failed"), LastRunErrorCategory: sp("consent_lost"),
 			LastImportAt: &map[string]*string{"statement": nil}}},
 	}
 	sampleTxns = []Transaction{
@@ -566,7 +567,9 @@ func TestEachToolReturnsStructuredOutputAndOneOfEachSignal(t *testing.T) {
 			decode(t, res, &out)
 			if len(out.Accounts) != 1 || out.Accounts[0].AccountSlug != "current" || out.Accounts[0].TransactionCount != 12 ||
 				len(out.Accounts[0].Gaps) != 1 || out.Accounts[0].Gaps[0].Reason == "" ||
-				len(out.Sources) != 1 || out.Sources[0].Source != "monzo" {
+				len(out.Sources) != 1 || out.Sources[0].Source != "monzo" ||
+				out.Sources[0].EndReason == nil || *out.Sources[0].EndReason != "access_denied" ||
+				out.Sources[0].LastRunErrorCategory == nil || *out.Sources[0].LastRunErrorCategory != "consent_lost" {
 				t.Errorf("overview = %+v", out)
 			}
 		}},

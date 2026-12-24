@@ -76,6 +76,36 @@ func newRealClusterAt(t *testing.T, rev int) realCluster {
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
+	now := time.Date(2030, 3, 5, 12, 0, 0, 0, time.UTC)
+	cid, err := store.CreateConsent(ctx, app.DB(), "test", now.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatalf("consent: %v", err)
+	}
+	if err := store.SetCurrentConsent(ctx, app.DB(), cid); err != nil {
+		t.Fatalf("current consent: %v", err)
+	}
+	expiry := now.Add(90 * 24 * time.Hour)
+	if _, err := store.TransitionConsent(ctx, app.DB(), cid, store.ConsentTransition{
+		To: store.ConsentActive, At: now.Add(-time.Hour), ExpectedExpiryAt: &expiry,
+	}); err != nil {
+		t.Fatalf("approve consent: %v", err)
+	}
+	reason := "access_denied"
+	if _, err := store.TransitionConsent(ctx, app.DB(), cid, store.ConsentTransition{
+		To: store.ConsentLost, At: now, Reason: &reason,
+	}); err != nil {
+		t.Fatalf("lose consent: %v", err)
+	}
+	rid, err := store.StartRun(ctx, app.DB(), "test", "sync", now.Add(-time.Minute))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	cat := "consent_lost"
+	if err := store.FinishRun(ctx, app.DB(), rid, store.RunResult{
+		FinishedAt: now, Outcome: "failed", ErrorCategory: &cat,
+	}); err != nil {
+		t.Fatalf("finish run: %v", err)
+	}
 	return realCluster{super: super, mcp: testpg.UserURL(t, super, store.RoleMCP)}
 }
 
@@ -115,8 +145,10 @@ func TestRealReaderAnswersEveryTool(t *testing.T) {
 			a.Gaps == nil {
 			t.Errorf("account = %+v", a)
 		}
-		if len(out.Sources) == 0 {
-			t.Errorf("no sources: %+v", out)
+		if len(out.Sources) != 1 || out.Sources[0].Source != "test" ||
+			out.Sources[0].EndReason == nil || *out.Sources[0].EndReason != "access_denied" ||
+			out.Sources[0].LastRunErrorCategory == nil || *out.Sources[0].LastRunErrorCategory != "consent_lost" {
+			t.Errorf("sources = %+v", out.Sources)
 		}
 	})
 	t.Run("search", func(t *testing.T) {

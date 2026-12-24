@@ -7,7 +7,7 @@ reader: user
 
 ## Description
 
-One row per source seen in consents, runs or accounts: the current consent state and expiry (days_to_expiry), when the last successful sync was, the last finished run outcome, and last_import_at, a JSON object from each file-fed account slug to the time of its latest imported file (null for a source with no file-fed accounts).
+One row per source seen in consents, runs or accounts: the current consent state, end_reason (when ended), and expiry (days_to_expiry), when the last successful sync was, the last finished run outcome and last_run_error_category, and last_import_at, a JSON object from each file-fed account slug to the time of its latest imported file (null for a source with no file-fed accounts).
 
 <details>
 <summary><strong>Table Definition</strong></summary>
@@ -26,6 +26,7 @@ CREATE VIEW sync_status AS (
         ), cur AS (
          SELECT consent.source,
             consent.state,
+            consent.end_reason,
             consent.approved_at,
             consent.expected_expiry_at,
             consent.last_sync_ok_at
@@ -33,7 +34,8 @@ CREATE VIEW sync_status AS (
           WHERE consent.is_current
         ), last_run AS (
          SELECT DISTINCT ON (run.source) run.source,
-            run.outcome
+            run.outcome,
+            run.error_category
            FROM run
           WHERE (run.finished_at IS NOT NULL)
           ORDER BY run.source, run.finished_at DESC, run.id DESC
@@ -57,7 +59,9 @@ CREATE VIEW sync_status AS (
         END AS days_to_expiry,
     c.last_sync_ok_at,
     lr.outcome AS last_run_outcome,
-    i.obj AS last_import_at
+    i.obj AS last_import_at,
+    c.end_reason,
+    lr.error_category AS last_run_error_category
    FROM (((sources s
      LEFT JOIN cur c ON ((c.source = s.source)))
      LEFT JOIN last_run lr ON ((lr.source = s.source)))
@@ -74,8 +78,10 @@ CREATE VIEW sync_status AS (
 | approved_at | timestamp with time zone |  | true |  |  |  |
 | consent_state | text |  | true |  |  |  |
 | days_to_expiry | integer |  | true |  |  |  |
+| end_reason | text |  | true |  |  |  |
 | expected_expiry_at | timestamp with time zone |  | true |  |  |  |
 | last_import_at | jsonb |  | true |  |  |  |
+| last_run_error_category | text |  | true |  |  |  |
 | last_run_outcome | text |  | true |  |  |  |
 | last_sync_ok_at | timestamp with time zone |  | true |  |  |  |
 | source | text |  | true |  |  |  |
@@ -96,8 +102,10 @@ erDiagram
   timestamp_with_time_zone approved_at
   text consent_state
   integer days_to_expiry
+  text end_reason
   timestamp_with_time_zone expected_expiry_at
   jsonb last_import_at
+  text last_run_error_category
   text last_run_outcome
   timestamp_with_time_zone last_sync_ok_at
   text source

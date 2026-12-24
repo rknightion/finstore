@@ -1878,7 +1878,7 @@
     {
       "name": "agent.sync_status",
       "type": "VIEW",
-      "comment": "One row per source seen in consents, runs or accounts: the current consent state and expiry (days_to_expiry), when the last successful sync was, the last finished run outcome, and last_import_at, a JSON object from each file-fed account slug to the time of its latest imported file (null for a source with no file-fed accounts).",
+      "comment": "One row per source seen in consents, runs or accounts: the current consent state, end_reason (when ended), and expiry (days_to_expiry), when the last successful sync was, the last finished run outcome and last_run_error_category, and last_import_at, a JSON object from each file-fed account slug to the time of its latest imported file (null for a source with no file-fed accounts).",
       "columns": [
         {
           "name": "approved_at",
@@ -1896,6 +1896,11 @@
           "nullable": true
         },
         {
+          "name": "end_reason",
+          "type": "text",
+          "nullable": true
+        },
+        {
           "name": "expected_expiry_at",
           "type": "timestamp with time zone",
           "nullable": true
@@ -1903,6 +1908,11 @@
         {
           "name": "last_import_at",
           "type": "jsonb",
+          "nullable": true
+        },
+        {
+          "name": "last_run_error_category",
+          "type": "text",
           "nullable": true
         },
         {
@@ -1921,7 +1931,7 @@
           "nullable": true
         }
       ],
-      "def": "CREATE VIEW sync_status AS (\n WITH sources AS (\n         SELECT consent.source\n           FROM consent\n        UNION\n         SELECT run.source\n           FROM run\n        UNION\n         SELECT account.source\n           FROM account\n        ), cur AS (\n         SELECT consent.source,\n            consent.state,\n            consent.approved_at,\n            consent.expected_expiry_at,\n            consent.last_sync_ok_at\n           FROM consent\n          WHERE consent.is_current\n        ), last_run AS (\n         SELECT DISTINCT ON (run.source) run.source,\n            run.outcome\n           FROM run\n          WHERE (run.finished_at IS NOT NULL)\n          ORDER BY run.source, run.finished_at DESC, run.id DESC\n        ), imports AS (\n         SELECT a.source,\n            jsonb_object_agg(a.slug, ( SELECT max(f.imported_at) AS max\n                   FROM import_file f\n                  WHERE (f.account_slug = COALESCE(platform.slug, a.slug)))) AS obj\n           FROM (account a\n             LEFT JOIN account platform ON (((a.source ~~ 'investment:%'::text) AND (platform.id = a.parent_id))))\n          WHERE (a.feed = 'file'::text)\n          GROUP BY a.source\n        )\n SELECT s.source,\n    c.state AS consent_state,\n    c.approved_at,\n    c.expected_expiry_at,\n        CASE\n            WHEN (c.expected_expiry_at IS NULL) THEN NULL::integer\n            ELSE (floor((EXTRACT(epoch FROM (c.expected_expiry_at - now())) / (86400)::numeric)))::integer\n        END AS days_to_expiry,\n    c.last_sync_ok_at,\n    lr.outcome AS last_run_outcome,\n    i.obj AS last_import_at\n   FROM (((sources s\n     LEFT JOIN cur c ON ((c.source = s.source)))\n     LEFT JOIN last_run lr ON ((lr.source = s.source)))\n     LEFT JOIN imports i ON ((i.source = s.source)))\n)",
+      "def": "CREATE VIEW sync_status AS (\n WITH sources AS (\n         SELECT consent.source\n           FROM consent\n        UNION\n         SELECT run.source\n           FROM run\n        UNION\n         SELECT account.source\n           FROM account\n        ), cur AS (\n         SELECT consent.source,\n            consent.state,\n            consent.end_reason,\n            consent.approved_at,\n            consent.expected_expiry_at,\n            consent.last_sync_ok_at\n           FROM consent\n          WHERE consent.is_current\n        ), last_run AS (\n         SELECT DISTINCT ON (run.source) run.source,\n            run.outcome,\n            run.error_category\n           FROM run\n          WHERE (run.finished_at IS NOT NULL)\n          ORDER BY run.source, run.finished_at DESC, run.id DESC\n        ), imports AS (\n         SELECT a.source,\n            jsonb_object_agg(a.slug, ( SELECT max(f.imported_at) AS max\n                   FROM import_file f\n                  WHERE (f.account_slug = COALESCE(platform.slug, a.slug)))) AS obj\n           FROM (account a\n             LEFT JOIN account platform ON (((a.source ~~ 'investment:%'::text) AND (platform.id = a.parent_id))))\n          WHERE (a.feed = 'file'::text)\n          GROUP BY a.source\n        )\n SELECT s.source,\n    c.state AS consent_state,\n    c.approved_at,\n    c.expected_expiry_at,\n        CASE\n            WHEN (c.expected_expiry_at IS NULL) THEN NULL::integer\n            ELSE (floor((EXTRACT(epoch FROM (c.expected_expiry_at - now())) / (86400)::numeric)))::integer\n        END AS days_to_expiry,\n    c.last_sync_ok_at,\n    lr.outcome AS last_run_outcome,\n    i.obj AS last_import_at,\n    c.end_reason,\n    lr.error_category AS last_run_error_category\n   FROM (((sources s\n     LEFT JOIN cur c ON ((c.source = s.source)))\n     LEFT JOIN last_run lr ON ((lr.source = s.source)))\n     LEFT JOIN imports i ON ((i.source = s.source)))\n)",
       "referenced_tables": [
         "consent",
         "run",

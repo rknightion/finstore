@@ -762,3 +762,127 @@ func TestMonzoCallbackErrorNeverReachesTheConnector(t *testing.T) {
 		t.Fatalf("page echoed error code: %s", rec.Body.String())
 	}
 }
+
+func TestStatusPageShowsErrorCategoryOnlyForFailedOrPartialRun(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		outcome  *string
+		category *string
+		want     string
+		forbid   string
+	}{
+		{name: "failed with category", outcome: new("failed"), category: new("timeout"), want: "<dt>Last run</dt><dd>failed (timeout)</dd>"},
+		{name: "partial with category", outcome: new("partial"), category: new("rate_limited"), want: "<dt>Last run</dt><dd>partial (rate_limited)</dd>"},
+		{name: "failed without category", outcome: new("failed"), want: "<dt>Last run</dt><dd>failed</dd>"},
+		{name: "ok hides category", outcome: new("ok"), category: new("rate_limited"), want: "<dt>Last run</dt><dd>ok</dd>", forbid: "rate_limited"},
+		{name: "no run", want: "<dt>Last run</dt><dd>none</dd>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := &fakeReader{sources: []store.SyncStatusRow{{
+				Source: "monzo", ConsentState: new(store.ConsentActive),
+				LastRunOutcome: tc.outcome, LastRunErrorCategory: tc.category,
+			}}}
+			body := do(newServer(t, &fakeConn{}, read, nil), http.MethodGet, "/", signedIn(nil)).Body.String()
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("page lacks %q:\n%s", tc.want, body)
+			}
+			if tc.forbid != "" && strings.Contains(body, tc.forbid) {
+				t.Errorf("page unexpectedly shows %q:\n%s", tc.forbid, body)
+			}
+		})
+	}
+}
+
+func TestStatusPageLostAndExpiredConsentShowPlainReasonAndConnectNotice(t *testing.T) {
+	const (
+		connectNotice   = "CONNECT-NOTICE-FIRST"
+		reconnectNotice = "RECONNECT-REPLACE-WARNING"
+	)
+	src := monzoSource(&fakeConn{})
+	src.ConnectNotice = connectNotice
+	src.ReconnectNotice = reconnectNotice
+
+	for _, tc := range []struct {
+		name      string
+		state     string
+		reason    *string
+		wantText  string
+		forbid    string
+		wantConn  bool
+		wantReCon bool
+	}{
+		{name: "lost access_denied", state: store.ConsentLost, reason: new(string(consent.ReasonAccessDenied)), wantText: "lost (the bank denied access)", wantConn: true},
+		{name: "lost refresh_rejected", state: store.ConsentLost, reason: new(string(consent.ReasonRefreshRejected)), wantText: "lost (the bank rejected the token refresh)", wantConn: true},
+		{name: "lost approval_timeout", state: store.ConsentLost, reason: new(string(consent.ReasonApprovalTimeout)), wantText: "lost (approval in the bank app timed out)", wantConn: true},
+		{name: "lost token_missing", state: store.ConsentLost, reason: new(string(consent.ReasonTokenMissing)), wantText: "lost (the stored token is missing)", wantConn: true},
+		{name: "lost insufficient_permissions", state: store.ConsentLost, reason: new(string(consent.ReasonInsufficientPermissions)), wantText: "lost (the bank did not grant all required permissions)", wantConn: true},
+		{name: "expired expected_expiry_passed", state: store.ConsentExpired, reason: new("expected_expiry_passed"), wantText: "expired (the consent reached its expiry date)", wantConn: true},
+		{name: "lost unknown reason falls back safely", state: store.ConsentLost, reason: new("CANARY_RAW_REASON"), wantText: "lost (reason unknown)", forbid: "CANARY_RAW_REASON", wantConn: true},
+		{name: "lost nil reason", state: store.ConsentLost, wantText: "<dt>Consent</dt><dd>lost</dd>", wantConn: true},
+		{name: "active shows reconnect notice", state: store.ConsentActive, wantText: "<dt>Consent</dt><dd>active</dd>", wantReCon: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := &fakeReader{sources: []store.SyncStatusRow{{
+				Source: "monzo", ConsentState: new(tc.state), EndReason: tc.reason,
+			}}}
+			srv, err := New(options(io.Discard, src), read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := do(srv.Handler(), http.MethodGet, "/", signedIn(nil)).Body.String()
+			if !strings.Contains(body, tc.wantText) {
+				t.Errorf("page lacks %q:\n%s", tc.wantText, body)
+			}
+			if tc.forbid != "" && strings.Contains(body, tc.forbid) {
+				t.Errorf("page leaked %q:\n%s", tc.forbid, body)
+			}
+			if got := strings.Contains(body, connectNotice); got != tc.wantConn {
+				t.Errorf("shows connect notice = %v, want %v", got, tc.wantConn)
+			}
+			if got := strings.Contains(body, reconnectNotice); got != tc.wantReCon {
+				t.Errorf("shows reconnect notice = %v, want %v", got, tc.wantReCon)
+			}
+		})
+	}
+}
+
+func TestStatusPageAwaitingApprovalShowsInstructionAndRefreshesEvery10Seconds(t *testing.T) {
+	const refreshTag = `<meta http-equiv="refresh" content="10">`
+	for _, tc := range []struct {
+		name        string
+		sources     []store.SyncStatusRow
+		wantRefresh bool
+	}{
+		{name: "not connected"},
+		{name: "active", sources: []store.SyncStatusRow{{Source: "monzo", ConsentState: new(store.ConsentActive)}}},
+		{name: "lost", sources: []store.SyncStatusRow{{Source: "monzo", ConsentState: new(store.ConsentLost)}}},
+		{name: "expired", sources: []store.SyncStatusRow{{Source: "monzo", ConsentState: new(store.ConsentExpired)}}},
+		{name: "replaced", sources: []store.SyncStatusRow{{Source: "monzo", ConsentState: new(store.ConsentReplaced)}}},
+		{name: "awaiting_approval", sources: []store.SyncStatusRow{{Source: "monzo", ConsentState: new(store.ConsentAwaitingApproval)}}, wantRefresh: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := do(newServer(t, &fakeConn{}, &fakeReader{sources: tc.sources}, nil), http.MethodGet, "/", signedIn(nil)).Body.String()
+			if got := strings.Contains(body, `<meta http-equiv="refresh"`); got != tc.wantRefresh {
+				t.Errorf("has meta refresh = %v, want %v\n%s", got, tc.wantRefresh, body)
+			}
+			if tc.wantRefresh && !strings.Contains(body, refreshTag) {
+				t.Errorf("lacks %s:\n%s", refreshTag, body)
+			}
+			hasPrompt := strings.Contains(strings.ToLower(body), "approve") && strings.Contains(strings.ToLower(body), "bank app")
+			if hasPrompt != tc.wantRefresh {
+				t.Errorf("has bank app approval prompt = %v, want %v\n%s", hasPrompt, tc.wantRefresh, body)
+			}
+		})
+	}
+
+	// Multiple sources: refreshes when any configured source is awaiting approval.
+	ts := newThree(t, nil)
+	ts.read.sources = []store.SyncStatusRow{
+		{Source: "monzo", ConsentState: new(store.ConsentActive)},
+		{Source: srcLloyds, ConsentState: new(store.ConsentAwaitingApproval)},
+	}
+	body := do(ts.h, http.MethodGet, "/", signedIn(nil)).Body.String()
+	if !strings.Contains(body, refreshTag) {
+		t.Errorf("multi-source page lacks %s when one source awaits approval", refreshTag)
+	}
+}

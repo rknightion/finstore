@@ -39,7 +39,7 @@ Start with [`agent.coverage`](schema/agent.coverage.md): one row per account wit
 | [`agent.pot_transactions`](schema/agent.pot_transactions.md) | Monzo transfers into and out of pots |
 | [`agent.recurring_payments`](schema/agent.recurring_payments.md) | Declared and inferred recurring series with cadence, amount and status |
 | [`agent.standing_orders`](schema/agent.standing_orders.md) | One row per standing order, as the bank last listed it |
-| [`agent.sync_status`](schema/agent.sync_status.md) | Consent state, last sync and last import for each source |
+| [`agent.sync_status`](schema/agent.sync_status.md) | Consent state and end reason, last sync, last run outcome and error category, and last import for each source |
 | [`agent.transaction_history`](schema/agent.transaction_history.md) | Every stored version of each transaction |
 | [`agent.transactions`](schema/agent.transactions.md) | The live transactions, latest version of each |
 | [`agent.upcoming_payments`](schema/agent.upcoming_payments.md) | Payments expected in the next 45 days |

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+{{if .Refresh}}<meta http-equiv="refresh" content="10">{{end}}
 <title>finstore</title>
 <style>{{.CSS}}</style>
 </head>
@@ -14,13 +15,14 @@
 {{range .Sources}}
 <h2>{{.Label}} connection</h2>
 <dl>
-<dt>Consent</dt><dd>{{.ConsentState}}</dd>
+<dt>Consent</dt><dd>{{.ConsentState}}{{with .ConsentDetail}} ({{.}}){{end}}</dd>
 <dt>Approved</dt><dd>{{.ApprovedAt}}</dd>
 <dt>Expected to end</dt><dd>{{.ExpiresAt}}</dd>
 <dt>Days left</dt><dd>{{.DaysToExpiry}}</dd>
 <dt>Last successful sync</dt><dd>{{.LastSyncOK}}</dd>
 <dt>Last run</dt><dd>{{.LastOutcome}}</dd>
 </dl>
+{{with .PendingNote}}<p class="warn">{{.}}</p>{{end}}
 <form method="post" action="{{.ConnectPath}}">
 {{with .Notice}}<p class="warn">{{.}}</p>{{end}}
 <button type="submit">{{if .Connected}}Reconnect{{else}}Connect{{end}} {{.Label}}</button>

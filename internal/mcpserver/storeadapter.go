@@ -67,9 +67,9 @@ func (a adapter) Overview(ctx context.Context) (Overview, error) {
 			imports = &m
 		}
 		out.Sources[i] = SyncSource{
-			Source: s.Source, ConsentState: s.ConsentState, ApprovedAt: rfc3339(s.ApprovedAt),
+			Source: s.Source, ConsentState: s.ConsentState, EndReason: s.EndReason, ApprovedAt: rfc3339(s.ApprovedAt),
 			ExpectedExpiryAt: rfc3339(s.ExpectedExpiryAt), DaysToExpiry: days, LastSyncOKAt: rfc3339(s.LastSyncOKAt),
-			LastRunOutcome: s.LastRunOutcome, LastImportAt: imports,
+			LastRunOutcome: s.LastRunOutcome, LastRunErrorCategory: s.LastRunErrorCategory, LastImportAt: imports,
 		}
 	}
 	return out, nil
