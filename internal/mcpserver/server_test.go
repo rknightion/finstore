@@ -235,7 +235,7 @@ var (
 		TopPayees: []ProfilePayee{{PayeeID: "n:gym co", PayeeName: "Gym Co", Currency: "GBP", SpendingMinor: 15000}},
 	}
 	samplePension = PensionSummaryData{
-		TaxYears: []TaxYearFlows{{AccountSlug: "fid-sipp-1234", TaxYear: "2030-31", Currency: "GBP", PaidInMinor: 100}},
+		TaxYears: []TaxYearFlows{{AccountSlug: "fid-sipp-1234", TaxYear: "2030-31", Currency: "GBP", PaidInMinor: 100, IncomeMinor: 45, CorporateActionsMinor: 67}},
 		Returns:  []InvestmentReturn{{AccountSlug: "fid-sipp-1234", IntervalKind: "no_statement", NullReason: sp("statement_missing"), Currency: "GBP"}},
 		Missing:  []MissingData{{AccountSlug: "fid-sipp-1234", Reason: "statement_missing"}},
 	}
@@ -609,7 +609,8 @@ func TestEachToolReturnsStructuredOutputAndOneOfEachSignal(t *testing.T) {
 		{semconv.MCPToolPensionSummary, map[string]any{"from_tax_year": "2030-31"}, 3, func(t *testing.T, res *mcp.CallToolResult) {
 			var out PensionSummaryOutput
 			decode(t, res, &out)
-			if len(out.TaxYears) != 1 || len(out.Returns) != 1 || len(out.Missing) != 1 || out.StatementCharges == nil || out.Truncated {
+			if len(out.TaxYears) != 1 || out.TaxYears[0].IncomeMinor != 45 || out.TaxYears[0].CorporateActionsMinor != 67 ||
+				len(out.Returns) != 1 || len(out.Missing) != 1 || out.StatementCharges == nil || out.Truncated {
 				t.Errorf("pension summary = %+v", out)
 			}
 		}},

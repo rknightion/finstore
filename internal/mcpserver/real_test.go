@@ -390,3 +390,93 @@ func TestRealReaderInsightToolsRefuseInvalidInput(t *testing.T) {
 		t.Errorf("counter = %v", counts)
 	}
 }
+
+// pension_summary reports income and corporate_action totals by tax year over the real store reader,
+// and agent.investment_events returns ISINs from instrument provider keys.
+func TestRealReaderFreetradeISINAndPensionSummary(t *testing.T) {
+	ctx := context.Background()
+	super := testpg.Migrated(t, 1)
+	app, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+
+	platformID := uuid.NewSHA1(testNS, []byte("ft"))
+	childID := uuid.NewSHA1(testNS, []byte("ft-sipp"))
+	instID := uuid.NewSHA1(testNS, []byte("US0000000001"))
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	now := day(2031, time.January, 15).Add(12 * time.Hour)
+	str := func(s string) *string { return &s }
+
+	err = app.WithWriterLock(ctx, store.HolderTest, func(ctx context.Context, tx pgx.Tx) error {
+		core, err := store.NewCore(tx, store.SchemaCore)
+		if err != nil {
+			return err
+		}
+		if err := core.UpsertAccount(ctx, store.Account{
+			ID: platformID, Source: "investment:freetrade", SourceKey: "ft", Slug: "ft",
+			Type: "platform", Feed: "file", Currency: "GBP", Name: "Freetrade", ExpectsImports: true,
+		}); err != nil {
+			return err
+		}
+		if err := core.UpsertAccount(ctx, store.Account{
+			ID: childID, Source: "investment:freetrade", SourceKey: "sipp", Slug: "ft-sipp",
+			Type: "pension", Feed: "file", Currency: "GBP", Name: "Freetrade SIPP", ParentID: &platformID, ExpectsImports: true,
+		}); err != nil {
+			return err
+		}
+		if err := core.EnsureReconciliation(ctx, childID, "closing_cash"); err != nil {
+			return err
+		}
+		if err := core.EnsureInstrument(ctx, store.Instrument{
+			ID: instID, Provider: "freetrade", ProviderKey: "US0000000001",
+		}); err != nil {
+			return err
+		}
+		events := []store.InvestmentEvent{
+			{
+				ID: uuid.NewSHA1(testNS, []byte("e1")), AccountID: childID, Source: "investment:freetrade", SourceKey: "k1",
+				EventType: "buy", ProviderType: "BUY", InstrumentID: &instID, InstrumentName: str("Example Corp (US0000000001)"),
+				OrderDate: day(2030, time.July, 1), SettleDate: new(day(2030, time.July, 3)), Units: str("10"),
+				GrossMinor: -1000, CashMinor: -1000, FlowMinor: 0, Currency: "GBP",
+			},
+			{
+				ID: uuid.NewSHA1(testNS, []byte("e2")), AccountID: childID, Source: "investment:freetrade", SourceKey: "k2",
+				EventType: "income", ProviderType: "INVESTMENT_INCOME",
+				OrderDate: day(2030, time.September, 1), GrossMinor: 290, CashMinor: 290, FlowMinor: 0, Currency: "GBP",
+			},
+			{
+				ID: uuid.NewSHA1(testNS, []byte("e3")), AccountID: childID, Source: "investment:freetrade", SourceKey: "k3",
+				EventType: "corporate_action", ProviderType: "CORPORATE_ACTION",
+				OrderDate: day(2030, time.October, 1), GrossMinor: 1234, CashMinor: 1234, FlowMinor: 0, Currency: "GBP",
+			},
+		}
+		for i, ev := range events {
+			if _, err := core.ApplyInvestmentEvent(ctx, ev, json.RawMessage(fmt.Sprintf(`{"k":%q}`, ev.SourceKey)),
+				[]byte{byte(i + 1)}, now, int64(i+1)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+
+	r := newRealRig(t, realCluster{super: super, mcp: testpg.UserURL(t, super, store.RoleMCP)})
+	var q QueryOutput
+	decode(t, r.call(semconv.MCPToolQuerySQL, map[string]any{
+		"sql": "SELECT isin FROM agent.investment_events WHERE account_slug = 'ft-sipp' AND event_type = 'buy'",
+	}), &q)
+	if len(q.Rows) != 1 || fmt.Sprint(q.Rows[0]) != "[US0000000001]" {
+		t.Errorf("investment_events isin = %+v", q.Rows)
+	}
+
+	var ps PensionSummaryOutput
+	decode(t, r.call(semconv.MCPToolPensionSummary, map[string]any{"accounts": []string{"ft"}}), &ps)
+	if len(ps.TaxYears) != 1 || ps.TaxYears[0].TaxYear != "2030-31" ||
+		ps.TaxYears[0].IncomeMinor != 290 || ps.TaxYears[0].CorporateActionsMinor != 1234 {
+		t.Errorf("pension_summary tax_years = %+v", ps.TaxYears)
+	}
+}

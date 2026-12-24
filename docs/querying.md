@@ -106,7 +106,7 @@ carries a comment with its rules.
 | View | One row per | Rules |
 |---|---|---|
 | `agent.holdings` | Instrument per account, at the newest capture | Units, price and value are as reported on `as_of`. `expected_units` and `unit_difference` (reported minus expected) come from the last checked snapshot, dated `checked_as_of`, which can be older than `as_of`. A position missing from either side appears, with the other side null |
-| `agent.investment_events` | Current provider ledger row | Only `cash_minor` sums to cash and only `flow_minor` sums to external flows, both always in the account's currency. `gross_minor` is the printed amount, in `currency`, and includes a dealing fee on a buy. `effective_date` is `settle_date`, else `order_date`. Trade note columns are null when no note matches |
+| `agent.investment_events` | Current provider ledger row | Only `cash_minor` sums to cash and only `flow_minor` sums to external flows, both always in the account's currency. `gross_minor` is the printed amount, in `currency`, and includes a dealing fee on a buy. `effective_date` is `settle_date`, else `order_date`. Trade note columns are null when no note matches; `isin` comes from the note, or from the instrument's provider key when it is an ISIN |
 | `agent.valuations` | Account and date, from that date's latest capture | Values are not cash balances. A value of 0 is real |
 | `agent.pension_statements` | Winning statement | Figures are as printed, and a statement that lost to an overlapping reissue is left out. A null `charges_minor` is unknown, never zero |
 | `agent.investment_returns` | Account and measured interval | See below |

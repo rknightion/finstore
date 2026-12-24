@@ -254,7 +254,8 @@ func TestAdapterMapsTheInvestmentTools(t *testing.T) {
 		pension: func(store.PensionSummaryParams) (store.PensionSummary, bool, error) {
 			return store.PensionSummary{
 				TaxYears: []store.TaxYearFlows{{AccountSlug: "avi-pension-1111", TaxYear: "2030-31", Currency: "GBP", PaidInMinor: 100,
-					TransfersInMinor: 2, WithdrawalsMinor: -3, AdjustmentsMinor: 4, SiblingTransfersMinor: -5, FeesMinor: -6, InterestMinor: 7}},
+					TransfersInMinor: 2, WithdrawalsMinor: -3, AdjustmentsMinor: 4, SiblingTransfersMinor: -5, FeesMinor: -6, InterestMinor: 7,
+					IncomeMinor: 8, CorporateActionsMinor: 9}},
 				Returns: []store.InvestmentReturn{{AccountSlug: "avi-pension-1111", IntervalKind: "statement", OpeningDate: str("2030-04-05"),
 					ClosingDate: str("2031-04-05"), OpeningMinor: i64(10), ClosingMinor: i64(30), ValueChangeMinor: i64(20),
 					NetFlowMinor: i64(5), ReturnMinor: i64(15), TaxYear: str("2030-31"), Currency: "GBP"}},
@@ -284,6 +285,7 @@ func TestAdapterMapsTheInvestmentTools(t *testing.T) {
 		t.Errorf("pension params = %+v", f.gotPension)
 	}
 	if s.Truncated || len(s.TaxYears) != 1 || s.TaxYears[0].PaidInMinor != 100 || s.TaxYears[0].TransfersOutMinor != nil ||
+		s.TaxYears[0].IncomeMinor != 8 || s.TaxYears[0].CorporateActionsMinor != 9 ||
 		len(s.Returns) != 1 || *s.Returns[0].ReturnMinor != 15 || len(s.StatementCharges) != 1 ||
 		s.StatementCharges[0].ChargesMinor != nil || len(s.Missing) != 1 || s.Missing[0].Reason != "flows_unverified" {
 		t.Errorf("pension summary = %+v", s)
