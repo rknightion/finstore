@@ -116,4 +116,5 @@ file such as `ROADMAP.md` beside them.
   command's behaviour, the schemas or the deploy example: they are the operator's contract. Keep the
   pages true of the code, and add every new page to the nav in `docs.toml`. `docs/schema/` is generated
   by `just schema-docs`, which also sets the page kind of the published schema pages; `docs/designs/` holds
-  design records.
+  design records. Run `just docs-check` (also part of `just check`) to check page kinds, links and
+  `docs.toml` navigation locally with the checker pin from `.github/workflows/ci.yml`.
