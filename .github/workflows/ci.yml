@@ -85,12 +85,26 @@ jobs:
       contents: read
     uses: rknightion/.github/.github/workflows/privacy-sweep.yml@296391240ac63a6a9b2d9a1682ff0fe0d96e04f6 # v1.65.0
 
+  # Enforce zizmor findings on pull requests; push to main runs diagnostic SARIF in zizmor.yml.
+  # Caller permissions include security-events: write and actions: read because the reusable
+  # declares them and GitHub validates caller permissions at startup even when skipped on push.
+  # Check run: `zizmor / Run zizmor`.
+  zizmor:
+    if: github.event_name == 'pull_request'
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    uses: rknightion/.github/.github/workflows/zizmor.yml@296391240ac63a6a9b2d9a1682ff0fe0d96e04f6 # v1.65.0
+    with:
+      enforce: true
+
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [build-test, docker-build, privacy-sweep]
+    needs: [build-test, docker-build, privacy-sweep, zizmor]
     steps:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1
@@ -100,8 +114,13 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
+          ZIZMOR: ${{ needs.zizmor.result }}
         run: |
           if [[ "$PRIVACY_SWEEP" != "success" ]]; then
             echo "privacy-sweep: ${PRIVACY_SWEEP}; must pass on a pull request"
+            exit 1
+          fi
+          if [[ "$ZIZMOR" != "success" ]]; then
+            echo "zizmor: ${ZIZMOR}; must pass on a pull request"
             exit 1
           fi

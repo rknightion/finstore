@@ -1,9 +1,8 @@
 name: zizmor
+# Diagnostic SARIF upload on main; pull request enforcement runs in ci.yml.
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: ['**']
 permissions: {}
 jobs:
   zizmor:
