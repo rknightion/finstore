@@ -5,10 +5,14 @@ h2 { font-size: 1.1rem; margin-top: 2rem; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid #8884; padding: 0.35rem 0.6rem 0.35rem 0; text-align: left; vertical-align: top; }
 th { font-weight: 600; white-space: nowrap; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1.5rem; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.2rem 1.5rem; }
 dt { font-weight: 600; }
-dd { margin: 0; }
+dd { margin: 0; overflow-wrap: anywhere; }
 ul { margin: 0; padding-left: 1.1rem; }
 button { font: inherit; padding: 0.4rem 0.9rem; }
-.note { color: #777; font-size: 0.9rem; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.note { color: #595959; font-size: 0.9rem; }
 .warn { border-left: 3px solid #c80; padding-left: 0.8rem; }
+@media (prefers-color-scheme: dark) {
+	.note { color: #a8a8a8; }
+}

@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -884,5 +887,187 @@ func TestStatusPageAwaitingApprovalShowsInstructionAndRefreshesEvery10Seconds(t 
 	body := do(ts.h, http.MethodGet, "/", signedIn(nil)).Body.String()
 	if !strings.Contains(body, refreshTag) {
 		t.Errorf("multi-source page lacks %s when one source awaits approval", refreshTag)
+	}
+}
+
+func extractStyle(t *testing.T, body string) string {
+	t.Helper()
+	start := strings.Index(body, "<style>")
+	end := strings.Index(body, "</style>")
+	if start < 0 || end <= start {
+		t.Fatalf("page lacks inline <style>: %s", body)
+	}
+	return body[start+len("<style>") : end]
+}
+
+func wcagLuminance(t *testing.T, hex string) float64 {
+	t.Helper()
+	h := strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(h) == 3 {
+		h = fmt.Sprintf("%c%c%c%c%c%c", h[0], h[0], h[1], h[1], h[2], h[2])
+	}
+	if len(h) != 6 {
+		t.Fatalf("unexpected hex color %q", hex)
+	}
+	v, err := strconv.ParseUint(h, 16, 32)
+	if err != nil {
+		t.Fatalf("parse hex color %q: %v", hex, err)
+	}
+	lin := func(channel uint64) float64 {
+		s := float64(channel&0xff) / 255.0
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(v>>16) + 0.7152*lin(v>>8) + 0.0722*lin(v)
+}
+
+func contrastRatio(l1, l2 float64) float64 {
+	if l1 < l2 {
+		l1, l2 = l2, l1
+	}
+	return (l1 + 0.05) / (l2 + 0.05)
+}
+
+func TestStatusCSSNoteContrastMeetsWCAGAA(t *testing.T) {
+	h := newServer(t, &fakeConn{}, &fakeReader{}, nil)
+	rec := do(h, http.MethodGet, "/", signedIn(nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", rec.Code)
+	}
+	css := extractStyle(t, rec.Body.String())
+
+	darkRe := regexp.MustCompile(`(?s)@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)\s*\{(.*?)\n\}`)
+	darkMatch := darkRe.FindStringSubmatch(css)
+	if darkMatch == nil {
+		t.Fatalf("CSS lacks @media (prefers-color-scheme: dark) block:\n%s", css)
+	}
+	lightCSS := darkRe.ReplaceAllString(css, "")
+	noteColorRe := regexp.MustCompile(`\.note\s*\{[^}]*\bcolor:\s*(#[0-9a-fA-F]{3,6})\b`)
+
+	lightMatch := noteColorRe.FindStringSubmatch(lightCSS)
+	if lightMatch == nil {
+		t.Fatalf("light CSS lacks .note color rule:\n%s", lightCSS)
+	}
+	darkColorMatch := noteColorRe.FindStringSubmatch(darkMatch[1])
+	if darkColorMatch == nil {
+		t.Fatalf("dark media query lacks .note color rule:\n%s", darkMatch[1])
+	}
+
+	lightColor, darkColor := lightMatch[1], darkColorMatch[1]
+	if strings.EqualFold(lightColor, darkColor) {
+		t.Fatalf("light and dark .note colors should differ, both are %s", lightColor)
+	}
+
+	lightRatio := contrastRatio(wcagLuminance(t, lightColor), wcagLuminance(t, "#ffffff"))
+	darkRatio := contrastRatio(wcagLuminance(t, darkColor), wcagLuminance(t, "#121212"))
+	if lightRatio < 4.5 {
+		t.Errorf("light .note color %s on #ffffff has contrast %.2f:1, want >= 4.5:1", lightColor, lightRatio)
+	}
+	if darkRatio < 4.5 {
+		t.Errorf("dark .note color %s on #121212 has contrast %.2f:1, want >= 4.5:1", darkColor, darkRatio)
+	}
+}
+
+func TestStatusPageTableHasLabelledFocusableScrollContainer(t *testing.T) {
+	read := &fakeReader{
+		coverage: []store.CoverageRow{
+			{
+				AccountSlug: "monzo-current", Feed: "api", Source: "monzo",
+				TransactionCount: 42, ReconciliationState: store.StateReconciled,
+			},
+		},
+	}
+	h := newServer(t, &fakeConn{}, read, nil)
+	rec := do(h, http.MethodGet, "/", signedIn(nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	css := extractStyle(t, body)
+
+	wrapRe := regexp.MustCompile(`(?s)<div\b([^>]*)>\s*<table>.*?</table>\s*</div>`)
+	m := wrapRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("accounts table is not wrapped in a container div:\n%s", body)
+	}
+	attrs := m[1]
+	for _, want := range []string{`class="table-wrap"`, `role="region"`, `tabindex="0"`} {
+		if !strings.Contains(attrs, want) {
+			t.Errorf("table scroll container attrs %q lack %s", attrs, want)
+		}
+	}
+	if !strings.Contains(attrs, `aria-label="`) && !strings.Contains(attrs, `aria-labelledby="`) {
+		t.Errorf("table scroll container attrs %q lack aria-label or aria-labelledby", attrs)
+	}
+
+	cssWrapRe := regexp.MustCompile(`\.table-wrap\s*\{([^}]*)\}`)
+	cm := cssWrapRe.FindStringSubmatch(css)
+	if cm == nil {
+		t.Fatalf("CSS lacks .table-wrap rule:\n%s", css)
+	}
+	for _, prop := range []string{"overflow-x: auto", "max-width: 100%"} {
+		if !strings.Contains(cm[1], prop) {
+			t.Errorf(".table-wrap rule %q lacks %q", cm[1], prop)
+		}
+	}
+}
+
+func TestPagesHaveMainLandmarkAndRedirectHasViewportAndH1(t *testing.T) {
+	pages := []struct {
+		name       string
+		method     string
+		target     string
+		header     map[string]string
+		wantStatus int
+	}{
+		{
+			name:       "status",
+			method:     http.MethodGet,
+			target:     "/",
+			header:     signedIn(nil),
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "redirect",
+			method:     http.MethodPost,
+			target:     "/connect/monzo",
+			header:     signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}),
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "error",
+			method:     http.MethodGet,
+			target:     "/callback/monzo",
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	mainH1Re := regexp.MustCompile(`(?s)<main>.*?<h1>[^<]+</h1>.*?</main>`)
+	const viewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1">`
+
+	for _, tc := range pages {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newServer(t, &fakeConn{}, &fakeReader{}, nil)
+			rec := do(h, tc.method, tc.target, tc.header)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, viewportMeta) {
+				t.Errorf("%s page lacks %s:\n%s", tc.name, viewportMeta, body)
+			}
+			if !mainH1Re.MatchString(body) {
+				t.Errorf("%s page lacks <main> landmark containing <h1>:\n%s", tc.name, body)
+			}
+			css := extractStyle(t, body)
+			sum := sha256.Sum256([]byte(css))
+			wantHash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+			csp := rec.Header().Get("Content-Security-Policy")
+			if !strings.Contains(csp, wantHash) {
+				t.Errorf("%s page CSP %q lacks style hash %s", tc.name, csp, wantHash)
+			}
+		})
 	}
 }
