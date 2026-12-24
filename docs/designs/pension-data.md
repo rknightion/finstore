@@ -27,7 +27,6 @@ line with the code, and these points differ from the first proposal:
     a SIPP. Its files name no account number, so its child slug has no last four digits.
 *   Freetrade brought two event types, `income` and `corporate_action`, and a third check,
     `closing_cash`. A buy printed in euros keeps its euro amount, and its cash is derived in sterling.
-*   `pension_summary` has no column for `income` or `corporate_action` in `tax_years`.
 *   The Aviva script reads one page at a time, and a second call combines the three parts.
 *   `account accept-gap` refuses investment accounts, as `account accept-difference` does.
 *   The operator's documentation is the pages above and [Telemetry](../telemetry.md), not one
@@ -488,7 +487,7 @@ as for the existing tools.
 | Tool | Input | Result | Limits |
 |---|---|---|---|
 | `portfolio` | `accounts` (optional slugs), `limit` | For each account: slug, provider, `as_of`, total, cash, reconciliation state, and holdings with instrument, ticker, ISIN, units, price, price unit, value, currency, book cost, and expected units and difference from the last checked snapshot with its date. `truncated` | `limit` 100 by default, 1000 at most; 512 KiB |
-| `pension_summary` | `accounts` (optional slugs), `from_tax_year`, `to_tax_year` (`2025-26`), `limit` | `tax_years` (paid in, transfers in and out, withdrawals, adjustments, sibling transfers, fees, interest), `returns` (dates, opening, closing, value change, net flow, return, reason when null, tax-year label or null), `statement_charges` (period and amount), `missing` (account, year where relevant, and reason). `truncated` | `limit` 100 by default, 1000 at most; 512 KiB |
+| `pension_summary` | `accounts` (optional slugs), `from_tax_year`, `to_tax_year` (`2025-26`), `limit` | `tax_years` (paid in, transfers in and out, withdrawals, adjustments, sibling transfers, fees, interest, income, corporate actions), `returns` (dates, opening, closing, value change, net flow, return, reason when null, tax-year label or null), `statement_charges` (period and amount), `missing` (account, year where relevant, and reason). `truncated` | `limit` 100 by default, 1000 at most; 512 KiB |
 
 An account with no data returns an empty list, not an error.
 

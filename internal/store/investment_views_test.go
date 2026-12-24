@@ -19,8 +19,9 @@ import (
 // All values here are made up. The fake normalisers read a file that is the JSON of the result it
 // should yield, so a test states the rows and the views are what is tested.
 const (
-	viewFidelityFormat = "fake-fidelity"
-	viewAvivaFormat    = "fake-aviva"
+	viewFidelityFormat  = "fake-fidelity"
+	viewAvivaFormat     = "fake-aviva"
+	viewFreetradeFormat = "fake-freetrade"
 )
 
 type viewNormaliser struct{ provider string }
@@ -55,8 +56,9 @@ func newViewEnv(t *testing.T) *viewEnv {
 	return &viewEnv{t: t, app: openStore(t, testpg.UserURL(t, super, store.RoleApp)), reader: reader,
 		clock: time.Date(2032, time.January, 1, 9, 0, 0, 0, time.UTC),
 		l: ledger.New(nil, nil, time.UTC, nil, nil, ledger.WithInvestmentNormalisers(map[string]ledger.InvestmentNormaliser{
-			viewFidelityFormat: viewNormaliser{ledger.ProviderFidelity},
-			viewAvivaFormat:    viewNormaliser{ledger.ProviderAviva},
+			viewFidelityFormat:  viewNormaliser{ledger.ProviderFidelity},
+			viewAvivaFormat:     viewNormaliser{ledger.ProviderAviva},
+			viewFreetradeFormat: viewNormaliser{ledger.ProviderFreetrade},
 		}))}
 }
 
@@ -496,5 +498,155 @@ func TestPortfolioSharesTheByteBudget(t *testing.T) {
 	}
 	if len(b) > store.CuratedMaxBytes {
 		t.Errorf("result is %d bytes, over the %d budget", len(b), store.CuratedMaxBytes)
+	}
+}
+
+// ISIN on agent.investment_events comes from the trade note, or from the instrument's provider key
+// when it matches the ISIN shape; non-ISIN provider keys stay null.
+func TestInvestmentEventsISINFromProviderKey(t *testing.T) {
+	e := newViewEnv(t)
+	ctx := context.Background()
+	e.platform("ft", ledger.ProviderFreetrade)
+	e.platform("fid", ledger.ProviderFidelity)
+
+	ftBuy := viewEvent(ledger.ProductSIPP, "FT-BUY", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, -1000)
+	ftBuy.InstrumentKey, ftBuy.InstrumentName, ftBuy.Units = "US0000000001", "Example Corp (US0000000001)", "10"
+	ftSell := viewEvent(ledger.ProductSIPP, "FT-SELL", ledger.EventSell, "2030-05-02", "2030-05-04", 0, 500)
+	ftSell.InstrumentKey, ftSell.InstrumentName, ftSell.Units = "IE0000000003", "Sample ETF (IE0000000003)", "5"
+	ftCorp := viewEvent(ledger.ProductSIPP, "FT-CA", ledger.EventCorporateAction, "2030-05-05", "", 0, 200)
+	ftCorp.InstrumentName = "Example plc (GB0000000004)"
+	e.invest("ft", viewFreetradeFormat, ledger.InvestmentResult{
+		Kind:     ledger.InvestmentKindLedger,
+		Accounts: viewAccounts(ledger.ProductSIPP, ledger.ProductSIPP),
+		RowCount: 3,
+		Events:   []ledger.InvestmentEventRec{ftBuy, ftSell, ftCorp},
+	})
+
+	const fidKey = "SIPP00001234"
+	fidTicker := viewEvent(fidKey, "FID-TICKER", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, 0)
+	fidTicker.InstrumentKey, fidTicker.InstrumentName, fidTicker.Units = "EXMP", "Example Fund", "1"
+	fidBadDigit := viewEvent(fidKey, "FID-LETTER", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, 0)
+	fidBadDigit.InstrumentKey, fidBadDigit.InstrumentName, fidBadDigit.Units = "NOTANISIN00A", "Letter End", "1"
+	fidLower := viewEvent(fidKey, "FID-LOWER", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, 0)
+	fidLower.InstrumentKey, fidLower.InstrumentName, fidLower.Units = "gb00example1", "Lowercase", "1"
+	fidWithNote := viewEvent(fidKey, "FID-NOTE", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, 0)
+	fidWithNote.InstrumentKey, fidWithNote.InstrumentName, fidWithNote.Units = "EXMP", "Example Fund", "2"
+	fidBoth := viewEvent(fidKey, "FID-BOTH", ledger.EventBuy, "2030-05-01", "2030-05-03", 0, 0)
+	fidBoth.InstrumentKey, fidBoth.InstrumentName, fidBoth.Units = "GB00EXAMPLE2", "Other Fund", "3"
+	e.invest("fid", viewFidelityFormat, ledger.InvestmentResult{
+		Kind:     ledger.InvestmentKindLedger,
+		Accounts: viewAccounts(ledger.ProductSIPP, fidKey),
+		RowCount: 5,
+		Events:   []ledger.InvestmentEventRec{fidTicker, fidBadDigit, fidLower, fidWithNote, fidBoth},
+	})
+	e.invest("fid", viewFidelityFormat, ledger.InvestmentResult{
+		Kind:     ledger.InvestmentKindTradeNote,
+		RowCount: 2,
+		TradeNotes: []ledger.TradeNoteRec{
+			{AccountKey: fidKey, Reference: "FID-NOTE", ISIN: "GB00EXAMPLE1", ExecutedAt: e.clock, Units: "2", ExactPrice: "1", SettleDate: viewDay("2030-05-03")},
+			{AccountKey: fidKey, Reference: "FID-BOTH", ISIN: "GB00EXAMPLE9", ExecutedAt: e.clock, Units: "3", ExactPrice: "1", SettleDate: viewDay("2030-05-03")},
+		},
+	})
+
+	rows, err := e.app.DB().Query(ctx, `SELECT account_slug, instrument_name, isin FROM agent.investment_events ORDER BY account_slug, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*string{}
+	for rows.Next() {
+		var slug string
+		var name, isin *string
+		if err := rows.Scan(&slug, &name, &isin); err != nil {
+			t.Fatal(err)
+		}
+		got[slug+"/"+*name] = isin
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+
+	want := map[string]string{
+		"ft-sipp/Example Corp (US0000000001)": "US0000000001",
+		"ft-sipp/Sample ETF (IE0000000003)":   "IE0000000003",
+		"ft-sipp/Example plc (GB0000000004)":  "",
+		"fid-sipp-1234/Letter End":            "",
+		"fid-sipp-1234/Lowercase":             "",
+		"fid-sipp-1234/Other Fund":            "GB00EXAMPLE9",
+	}
+	for k, w := range want {
+		if w == "" {
+			if got[k] != nil {
+				t.Errorf("%s: got isin %q, want nil", k, *got[k])
+			}
+		} else if got[k] == nil || *got[k] != w {
+			t.Errorf("%s: got isin %v, want %q", k, deref(got[k]), w)
+		}
+	}
+	// Fidelity ticker without note is nil; with note is GB00EXAMPLE1.
+	var noNote, withNote int
+	if err := e.app.DB().QueryRow(ctx, `SELECT count(*) FILTER (WHERE isin IS NULL), count(*) FILTER (WHERE isin = 'GB00EXAMPLE1')
+		FROM agent.investment_events WHERE account_slug = 'fid-sipp-1234' AND instrument_name = 'Example Fund'`).Scan(&noNote, &withNote); err != nil {
+		t.Fatal(err)
+	}
+	if noNote != 1 || withNote != 1 {
+		t.Errorf("fidelity Example Fund: noNote=%d withNote=%d, want 1 and 1", noNote, withNote)
+	}
+}
+
+// pension_summary totals income and corporate_action cash movements by 6 April to 5 April tax year.
+func TestPensionSummaryIncomeAndCorporateActionsByTaxYear(t *testing.T) {
+	e := newViewEnv(t)
+	ctx := context.Background()
+	e.platform("ft", ledger.ProviderFreetrade)
+
+	e.invest("ft", viewFreetradeFormat, ledger.InvestmentResult{
+		Kind:     ledger.InvestmentKindLedger,
+		Accounts: viewAccounts(ledger.ProductSIPP, ledger.ProductSIPP),
+		RowCount: 9,
+		Events: []ledger.InvestmentEventRec{
+			// 2029-30 (ends 2030-04-05)
+			viewEvent(ledger.ProductSIPP, "K1", ledger.EventIncome, "2030-04-05", "", 0, 150),
+			viewEvent(ledger.ProductSIPP, "K2", ledger.EventCorporateAction, "2030-04-05", "", 0, 250),
+			// 2030-31 (2030-04-06 to 2031-04-05)
+			viewEvent(ledger.ProductSIPP, "K3", ledger.EventIncome, "2030-04-06", "", 0, 314),
+			viewEvent(ledger.ProductSIPP, "K4", ledger.EventIncome, "2030-09-01", "", 0, 17),
+			viewEvent(ledger.ProductSIPP, "K5", ledger.EventCorporateAction, "2030-11-15", "", 0, 1234),
+			viewEvent(ledger.ProductSIPP, "K6", ledger.EventCorporateAction, "2031-04-05", "", 0, 500),
+			viewEvent(ledger.ProductSIPP, "K7", ledger.EventInterest, "2031-01-10", "", 0, 37),
+			viewEvent(ledger.ProductSIPP, "K8", ledger.EventFee, "2031-01-10", "", 0, -70),
+			viewEvent(ledger.ProductSIPP, "K9", ledger.EventTransferIn, "2031-01-10", "", 25000, 25000),
+			// 2031-32 (starts 2031-04-06) with only an income event
+			viewEvent(ledger.ProductSIPP, "K10", ledger.EventIncome, "2031-04-06", "", 0, 99),
+		},
+	})
+
+	s, truncated, err := e.reader.PensionSummary(ctx, store.PensionSummaryParams{Accounts: []string{"ft"}})
+	if err != nil || truncated {
+		t.Fatalf("PensionSummary: %v truncated %v", err, truncated)
+	}
+	want := []store.TaxYearFlows{
+		{AccountSlug: "ft-sipp", TaxYear: "2029-30", Currency: "GBP", TransfersOutMinor: new(int64(0)), IncomeMinor: 150, CorporateActionsMinor: 250},
+		{AccountSlug: "ft-sipp", TaxYear: "2030-31", Currency: "GBP", TransfersInMinor: 25000, TransfersOutMinor: new(int64(0)), FeesMinor: -70, InterestMinor: 37, IncomeMinor: 331, CorporateActionsMinor: 1734},
+		{AccountSlug: "ft-sipp", TaxYear: "2031-32", Currency: "GBP", TransfersOutMinor: new(int64(0)), IncomeMinor: 99},
+	}
+	if len(s.TaxYears) != len(want) {
+		t.Fatalf("got %d tax years %+v, want %d", len(s.TaxYears), s.TaxYears, len(want))
+	}
+	for i := range want {
+		g, w := s.TaxYears[i], want[i]
+		if g.AccountSlug != w.AccountSlug || g.TaxYear != w.TaxYear || g.Currency != w.Currency ||
+			g.TransfersInMinor != w.TransfersInMinor || g.FeesMinor != w.FeesMinor || g.InterestMinor != w.InterestMinor ||
+			g.IncomeMinor != w.IncomeMinor || g.CorporateActionsMinor != w.CorporateActionsMinor {
+			t.Errorf("tax year %d = %+v, want %+v", i, g, w)
+		}
+	}
+
+	filtered, _, err := e.reader.PensionSummary(ctx, store.PensionSummaryParams{Accounts: []string{"ft-sipp"}, FromTaxYear: "2030-31", ToTaxYear: "2030-31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered.TaxYears) != 1 || filtered.TaxYears[0].IncomeMinor != 331 || filtered.TaxYears[0].CorporateActionsMinor != 1734 {
+		t.Errorf("filtered = %+v", filtered.TaxYears)
 	}
 }

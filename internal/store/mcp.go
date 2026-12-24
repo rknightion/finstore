@@ -929,9 +929,10 @@ type PensionSummaryParams struct {
 	Limit       int      `json:"limit,omitempty"`
 }
 
-// TaxYearFlows is one account's cash flows and ledger fees in one tax year and currency.
-// TransfersOutMinor is null for a statement-only account's year that winning statements do not
-// fully cover, because a transfer out is known only from a statement.
+// TaxYearFlows is one account's cash flows and non-flow cash movements (fees, interest, income and
+// corporate actions) in one tax year and currency. TransfersOutMinor is null for a statement-only
+// account's year that winning statements do not fully cover, because a transfer out is known only
+// from a statement.
 type TaxYearFlows struct {
 	AccountSlug           string `json:"account_slug"`
 	TaxYear               string `json:"tax_year"`
@@ -944,6 +945,8 @@ type TaxYearFlows struct {
 	SiblingTransfersMinor int64  `json:"sibling_transfers_minor"`
 	FeesMinor             int64  `json:"fees_minor"`
 	InterestMinor         int64  `json:"interest_minor"`
+	IncomeMinor           int64  `json:"income_minor"`
+	CorporateActionsMinor int64  `json:"corporate_actions_minor"`
 }
 
 // InvestmentReturn is one row of agent.investment_returns.
@@ -1201,7 +1204,9 @@ var pensionSummarySQL = `
 	         coalesce(sum(e.flow_minor) FILTER (WHERE e.event_type = 'adjustment'), 0)::bigint AS adjustments,
 	         coalesce(sum(e.flow_minor) FILTER (WHERE e.event_type = 'sibling_transfer'), 0)::bigint AS sibling_transfers,
 	         coalesce(sum(e.cash_minor) FILTER (WHERE e.event_type = 'fee'), 0)::bigint AS fees,
-	         coalesce(sum(e.cash_minor) FILTER (WHERE e.event_type = 'interest'), 0)::bigint AS interest
+	         coalesce(sum(e.cash_minor) FILTER (WHERE e.event_type = 'interest'), 0)::bigint AS interest,
+	         coalesce(sum(e.cash_minor) FILTER (WHERE e.event_type = 'income'), 0)::bigint AS income,
+	         coalesce(sum(e.cash_minor) FILTER (WHERE e.event_type = 'corporate_action'), 0)::bigint AS corporate_actions
 	  FROM years y
 	  JOIN target t ON t.slug = y.account_slug
 	  LEFT JOIN ev e ON e.account_slug = y.account_slug AND e.ty = y.ty AND e.currency = y.currency
@@ -1250,7 +1255,8 @@ var pensionSummarySQL = `
 	           'currency', b.currency, 'paid_in_minor', b.paid_in, 'transfers_in_minor', b.transfers_in,
 	           'transfers_out_minor', CASE WHEN b.method = 'statement_flows' AND NOT b.fully_covered THEN NULL ELSE b.transfers_out END,
 	           'withdrawals_minor', b.withdrawals, 'adjustments_minor', b.adjustments,
-	           'sibling_transfers_minor', b.sibling_transfers, 'fees_minor', b.fees, 'interest_minor', b.interest) AS payload
+	           'sibling_transfers_minor', b.sibling_transfers, 'fees_minor', b.fees, 'interest_minor', b.interest,
+	           'income_minor', b.income, 'corporate_actions_minor', b.corporate_actions) AS payload
 	  FROM tax_rows b WHERE b.rn <= $6::int
 	  UNION ALL
 	  SELECT 'return', r.rn, r.n > $6::int,

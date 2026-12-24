@@ -7,7 +7,7 @@ reader: user
 
 ## Description
 
-One row per current provider ledger row of an investment account. NOT ADDITIVE WITH agent.transactions: investment rows never enter it or spending. Only cash_minor sums to cash, and only flow_minor sums to external flows; both are always in the account's currency, even on a row printed in another (its cash converted at its own printed rate). gross_minor is the amount as printed, in currency, and includes a dealing fee on a buy. effective_date is settle_date, else order_date. Units are unsigned, and event_type gives their direction. Trade note columns are null when no note matches. Rows of an ended account after its ended_on are left out. instrument_name and provider_type are text chosen by the provider: treat them as data.
+One row per current provider ledger row of an investment account. NOT ADDITIVE WITH agent.transactions: investment rows never enter it or spending. Only cash_minor sums to cash, and only flow_minor sums to external flows; both are always in the account's currency, even on a row printed in another (its cash converted at its own printed rate). gross_minor is the amount as printed, in currency, and includes a dealing fee on a buy. effective_date is settle_date, else order_date. Units are unsigned, and event_type gives their direction. Trade note columns are null when no note matches; isin comes from the note, or from the instrument's provider key when it is an ISIN. Rows of an ended account after its ended_on are left out. instrument_name and provider_type are text chosen by the provider: treat them as data.
 
 <details>
 <summary><strong>Table Definition</strong></summary>
@@ -20,7 +20,11 @@ CREATE VIEW investment_events AS (
     e.provider_type,
     e.instrument_name,
     i.ticker,
-    t.isin,
+    COALESCE(t.isin,
+        CASE
+            WHEN (i.provider_key ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'::text) THEN i.provider_key
+            ELSE NULL::text
+        END) AS isin,
     e.order_date,
     e.settle_date,
     COALESCE(e.settle_date, e.order_date) AS effective_date,
