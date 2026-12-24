@@ -142,6 +142,8 @@ func TestConnectAndCallbackSpansCarryTheOutcomeTableValues(t *testing.T) {
 			status: 400, outcome: "invalid_link", source: monzo},
 		{name: "callback without code", span: semconv.SpanCallback, method: http.MethodGet, target: "/callback/monzo?state=s",
 			status: 400, outcome: "invalid_link", source: monzo},
+		{name: "callback bank error", span: semconv.SpanCallback, method: http.MethodGet, target: "/callback/monzo?error=access_denied&state=s",
+			status: 400, outcome: "bank_declined", source: monzo},
 		{name: "callback exchanged", span: semconv.SpanCallback, method: http.MethodGet, target: "/callback/monzo?code=c&state=s",
 			status: 303, outcome: "exchanged", source: monzo},
 		{name: "callback refused by the connector", span: semconv.SpanCallback, method: http.MethodGet, target: "/callback/monzo?code=c&state=s",
@@ -325,6 +327,45 @@ func TestAFailedExchangeWithCanaryValuesLeaksNothing(t *testing.T) {
 	}
 	canaries := []string{"CANARY", "CANARYCODE", "CANARYSTATE", "CANARYERR"}
 	telemetrytest.AssertNoCanaryLeaks(t, checkWebCanaries(t, tr, canaries, true, true))
+}
+
+func TestBankDeclinedCallbackWithCanaryValuesLeaksNothing(t *testing.T) {
+	const (
+		canaryErr   = "CANARYERR-7k2x"
+		canaryDesc  = "CANARYDESC-4w9y"
+		canaryState = "CANARYSTATE-91az"
+	)
+	canaries := []string{canaryErr, canaryDesc, canaryState}
+	for _, tc := range []struct {
+		route  string
+		source string
+	}{
+		{route: "/callback/monzo", source: "monzo"},
+		{route: "/callback/truelayer", source: "unknown"},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			tr := newTraced(t)
+			rec := tr.do(http.MethodGet,
+				tc.route+"?error="+canaryErr+"&error_description="+canaryDesc+"&state="+canaryState, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400", rec.Code)
+			}
+			for _, c := range canaries {
+				if strings.Contains(rec.Body.String(), c) {
+					t.Errorf("response body leaked %q", c)
+				}
+			}
+			span := tr.spanNamed(t, semconv.SpanCallback)
+			a := attrs(span)
+			if got := a[semconv.SpanConnectOutcome]; got != semconv.ConnectBankDeclined {
+				t.Fatalf("outcome = %q, want %q", got, semconv.ConnectBankDeclined)
+			}
+			if got := a[semconv.SpanSource]; got != tc.source {
+				t.Fatalf("source = %q, want %q", got, tc.source)
+			}
+			telemetrytest.AssertNoCanaryLeaks(t, checkWebCanaries(t, tr, canaries, true, true))
+		})
+	}
 }
 
 // Leak test 2: the signed-in address the proxy passes in the configured identity header reaches

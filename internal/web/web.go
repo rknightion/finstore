@@ -12,6 +12,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -131,6 +132,23 @@ var continueTmpl = template.Must(template.New("continue").Parse(`<!doctype html>
 </head>
 <body>
 <p>Taking you to your bank to approve the connection. If nothing happens, <a id="continue" href="{{.URL}}">continue to your bank</a>.</p>
+</body>
+</html>
+`))
+
+var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>finstore</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+<h1>finstore</h1>
+<p>{{.Message}}</p>
+<p><a href="/">Back to the status page</a></p>
 </body>
 </html>
 `))
@@ -297,7 +315,7 @@ func (s *Server) connect(src Source) http.Handler {
 		if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
 			f.outcome(semconv.ConnectCrossSite)
 			// Not 403: the proxy in front may rewrite a 403 into a login redirect.
-			http.Error(w, "This request must come from the status page.", http.StatusBadRequest)
+			s.renderError(w, http.StatusBadRequest, "This request must come from the status page.")
 			return
 		}
 		target, err := src.Connector.AuthoriseURL(r.Context())
@@ -305,7 +323,7 @@ func (s *Server) connect(src Source) http.Handler {
 			f.startFailed()
 			s.opts.Log.ErrorContext(r.Context(), "connect attempt not started",
 				semconv.LogSource, src.Name, semconv.LogOutcome, "error")
-			http.Error(w, "The connection could not be started. Try again.", http.StatusInternalServerError)
+			s.renderError(w, http.StatusInternalServerError, "The connection could not be started. Try again.")
 			return
 		}
 		u, err := url.Parse(target)
@@ -313,7 +331,7 @@ func (s *Server) connect(src Source) http.Handler {
 			f.startFailed()
 			s.opts.Log.ErrorContext(r.Context(), "connect attempt gave no usable bank link",
 				semconv.LogSource, src.Name, semconv.LogOutcome, "error")
-			http.Error(w, "The connection could not be started. Try again.", http.StatusInternalServerError)
+			s.renderError(w, http.StatusInternalServerError, "The connection could not be started. Try again.")
 			return
 		}
 		f.outcome(semconv.ConnectStarted)
@@ -326,22 +344,40 @@ func (s *Server) connect(src Source) http.Handler {
 }
 
 const (
-	msgInvalidLink = "This link is not valid. Start again from the status page."
-	msgRefused     = "This link is not valid or has already been used. Start again from the status page."
+	msgBankDeclined = "The bank did not give access, so nothing changed. Start again from the status page."
+	msgInvalidLink  = "This link is not valid. Start again from the status page."
+	msgRefused      = "This link is not valid or has already been used. Start again from the status page."
 )
+
+// callbackParams reads state and code from a callback request, answering with a 400 page when the
+// bank sent an error parameter or omitted state or code.
+func (s *Server) callbackParams(w http.ResponseWriter, r *http.Request, f flow) (state, code string, ok bool) {
+	q := r.URL.Query()
+	if q.Has("error") {
+		f.outcome(semconv.ConnectBankDeclined)
+		// The error code is the bank's text, so neither the page nor the log repeats it.
+		s.renderError(w, http.StatusBadRequest, msgBankDeclined)
+		return "", "", false
+	}
+	state, code = q.Get("state"), q.Get("code")
+	if state == "" || code == "" {
+		f.outcome(semconv.ConnectInvalidLink)
+		s.renderError(w, http.StatusBadRequest, msgInvalidLink)
+		return "", "", false
+	}
+	return state, code, true
+}
 
 // callback completes a connect attempt of src, the only source on its callback path. Nothing here
 // is behind the sign-in, so it acts only on a valid single-use state value and says nothing about
-// why a value was refused.
+// why a value was refused. A bank's error redirect (?error=, sent when the owner declines or the
+// bank fails) changes nothing and never reaches the connector.
 func (s *Server) callback(src Source) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r, f := s.startFlow(r, semconv.SpanCallback, src.Name)
 		defer f.end()
-		q := r.URL.Query()
-		state, code := q.Get("state"), q.Get("code")
-		if state == "" || code == "" {
-			f.outcome(semconv.ConnectInvalidLink)
-			http.Error(w, msgInvalidLink, http.StatusBadRequest)
+		state, code, ok := s.callbackParams(w, r, f)
+		if !ok {
 			return
 		}
 		ctx, cancel := callbackContext(r)
@@ -361,18 +397,8 @@ func (s *Server) sharedCallback(group map[string]Source) http.Handler {
 		// The source is not known until the attempt has been read.
 		r, f := s.startFlow(r, semconv.SpanCallback, semconv.SourceUnknown)
 		defer f.end()
-		q := r.URL.Query()
-		if q.Has("error") {
-			f.outcome(semconv.ConnectBankDeclined)
-			// The error code is the bank's text, so neither the page nor the log repeats it.
-			http.Error(w, "The bank did not give access, so nothing changed. Start again from the status page.",
-				http.StatusBadRequest)
-			return
-		}
-		state, code := q.Get("state"), q.Get("code")
-		if state == "" || code == "" {
-			f.outcome(semconv.ConnectInvalidLink)
-			http.Error(w, msgInvalidLink, http.StatusBadRequest)
+		state, code, ok := s.callbackParams(w, r, f)
+		if !ok {
 			return
 		}
 		ctx, cancel := callbackContext(r)
@@ -381,19 +407,19 @@ func (s *Server) sharedCallback(group map[string]Source) http.Handler {
 		switch {
 		case errors.Is(err, store.ErrAttemptUnusable):
 			f.outcome(semconv.ConnectRefused)
-			http.Error(w, msgRefused, http.StatusBadRequest)
+			s.renderError(w, http.StatusBadRequest, msgRefused)
 			return
 		case err != nil:
 			f.failed(semconv.ErrorAttemptRead)
 			s.opts.Log.ErrorContext(r.Context(), "connect attempt not read", semconv.LogOutcome, "error")
-			http.Error(w, "The connection could not be completed. Try the link again.", http.StatusServiceUnavailable)
+			s.renderError(w, http.StatusServiceUnavailable, "The connection could not be completed. Try the link again.")
 			return
 		}
 		f.source(name)
 		src, ok := group[name]
 		if !ok {
 			f.outcome(semconv.ConnectRefused)
-			http.Error(w, msgRefused, http.StatusBadRequest)
+			s.renderError(w, http.StatusBadRequest, msgRefused)
 			return
 		}
 		s.complete(ctx, w, r, f, src, state, code)
@@ -454,13 +480,12 @@ func (s *Server) complete(ctx context.Context, w http.ResponseWriter, r *http.Re
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	case src.IsRefusal(err):
 		f.outcome(semconv.ConnectRefused)
-		http.Error(w, msgRefused, http.StatusBadRequest)
+		s.renderError(w, http.StatusBadRequest, msgRefused)
 	default:
 		f.failed(semconv.ErrorExchange)
 		s.opts.Log.ErrorContext(r.Context(), "connect attempt not completed",
 			semconv.LogSource, src.Name, semconv.LogOutcome, "error")
-		http.Error(w, "The connection could not be completed. Start again from the status page.",
-			http.StatusBadGateway)
+		s.renderError(w, http.StatusBadGateway, "The connection could not be completed. Start again from the status page.")
 	}
 }
 
@@ -613,7 +638,24 @@ func consentEnded(state *string) bool {
 
 func (s *Server) statusFailed(w http.ResponseWriter, r *http.Request) {
 	s.opts.Log.ErrorContext(r.Context(), "status not read", semconv.LogOutcome, "error")
-	http.Error(w, "The status could not be read.", http.StatusServiceUnavailable)
+	s.renderError(w, http.StatusServiceUnavailable, "The status could not be read.")
+}
+
+func (s *Server) renderError(w http.ResponseWriter, status int, msg string) {
+	var buf bytes.Buffer
+	if err := errorTmpl.Execute(&buf, struct {
+		CSS     template.CSS
+		Message string
+	}{
+		CSS:     template.CSS(statusCSS), // #nosec G203 -- an embedded file, not input
+		Message: msg,
+	}); err != nil {
+		http.Error(w, msg, status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = buf.WriteTo(w)
 }
 
 func (s *Server) when(t *time.Time) string {

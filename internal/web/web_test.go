@@ -58,10 +58,11 @@ func (f *fakeConn) HandleCallback(ctx context.Context, state, code string) error
 }
 
 type fakeReader struct {
-	pingErr  error
-	sources  []store.SyncStatusRow
-	coverage []store.CoverageRow
-	readErr  error
+	pingErr     error
+	sources     []store.SyncStatusRow
+	coverage    []store.CoverageRow
+	readErr     error
+	coverageErr error
 	// attempts maps a state's SHA-256 (as a string) to its source; a state not in it is unusable.
 	attempts     map[string]string
 	attemptErr   error
@@ -87,6 +88,9 @@ func (f *fakeReader) SyncStatus(context.Context) ([]store.SyncStatusRow, error) 
 }
 
 func (f *fakeReader) Coverage(context.Context) ([]store.CoverageRow, error) {
+	if f.coverageErr != nil {
+		return nil, f.coverageErr
+	}
 	return f.coverage, f.readErr
 }
 
@@ -550,5 +554,211 @@ func TestCallbackIsNotCancelledWhenTheBrowserGoesAway(t *testing.T) {
 	}
 	if !hasDeadline {
 		t.Fatal("the connector's context has no deadline, so a hung exchange would never end")
+	}
+}
+
+func assertStyledErrorPage(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	ct := rec.Header().Get("Content-Type")
+	if !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("Content-Type = %q, want text/html", ct)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<a href="/">`) {
+		t.Fatalf("error page lacks a link back to /: %s", body)
+	}
+	start, end := strings.Index(body, "<style>"), strings.Index(body, "</style>")
+	if start < 0 || end <= start {
+		t.Fatalf("error page lacks inline <style>: %s", body)
+	}
+	sum := sha256.Sum256([]byte(body[start+len("<style>") : end]))
+	wantHash := "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, wantHash) {
+		t.Fatalf("CSP %q does not allow error page style %s", csp, wantHash)
+	}
+}
+
+func TestOAuthErrorsAndStatusReadFailureRenderStyledHTMLWithLinkHome(t *testing.T) {
+	cases := []struct {
+		name       string
+		method     string
+		target     string
+		header     map[string]string
+		setup      func(ts *threeSources)
+		wantStatus int
+		forbidText []string
+	}{
+		{
+			name:       "connect cross-site",
+			method:     http.MethodPost,
+			target:     "/connect/monzo",
+			header:     signedIn(map[string]string{"Sec-Fetch-Site": "cross-site"}),
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "connect authorise error",
+			method:     http.MethodPost,
+			target:     "/connect/monzo",
+			header:     signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}),
+			setup:      func(ts *threeSources) { ts.monzo.authoriseErr = errors.New("secret-auth-err") },
+			wantStatus: http.StatusInternalServerError,
+			forbidText: []string{"secret-auth-err"},
+		},
+		{
+			name:       "connect unusable link",
+			method:     http.MethodPost,
+			target:     "/connect/monzo",
+			header:     signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}),
+			setup:      func(ts *threeSources) { ts.monzo.url = "ftp://auth.bank.test/" },
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name:       "monzo callback bank declined",
+			method:     http.MethodGet,
+			target:     "/callback/monzo?error=access_denied&error_description=CANARY-DESC&state=CANARY-STATE",
+			wantStatus: http.StatusBadRequest,
+			forbidText: []string{"access_denied", "CANARY-DESC", "CANARY-STATE"},
+		},
+		{
+			name:       "monzo callback missing state",
+			method:     http.MethodGet,
+			target:     "/callback/monzo?code=CANARY-CODE",
+			wantStatus: http.StatusBadRequest,
+			forbidText: []string{"CANARY-CODE"},
+		},
+		{
+			name:       "monzo callback missing code",
+			method:     http.MethodGet,
+			target:     "/callback/monzo?state=CANARY-STATE",
+			wantStatus: http.StatusBadRequest,
+			forbidText: []string{"CANARY-STATE"},
+		},
+		{
+			name:       "monzo callback refused",
+			method:     http.MethodGet,
+			target:     "/callback/monzo?code=c&state=s",
+			setup:      func(ts *threeSources) { ts.monzo.callbackErr = errRefused },
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "monzo callback exchange failed",
+			method:     http.MethodGet,
+			target:     "/callback/monzo?code=c&state=s",
+			setup:      func(ts *threeSources) { ts.monzo.callbackErr = errors.New("CANARY-EXCHANGE-ERR") },
+			wantStatus: http.StatusBadGateway,
+			forbidText: []string{"CANARY-EXCHANGE-ERR"},
+		},
+		{
+			name:       "shared callback bank declined",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?error=access_denied&state=s",
+			wantStatus: http.StatusBadRequest,
+			forbidText: []string{"access_denied"},
+		},
+		{
+			name:       "shared callback missing state",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?code=c",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "shared callback missing code",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?state=s",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "shared callback attempt unusable",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?code=c&state=never-issued",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "shared callback attempt read error",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?code=c&state=s",
+			setup:      func(ts *threeSources) { ts.read.attemptErr = errors.New("db.internal.test down") },
+			wantStatus: http.StatusServiceUnavailable,
+			forbidText: []string{"db.internal.test"},
+		},
+		{
+			name:       "shared callback source outside group",
+			method:     http.MethodGet,
+			target:     "/callback/truelayer?code=c&state=MONZO-STATE",
+			setup:      func(ts *threeSources) { ts.attempt("MONZO-STATE", "monzo") },
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "shared callback refused",
+			method: http.MethodGet,
+			target: "/callback/truelayer?code=c&state=LLOYDS-STATE",
+			setup: func(ts *threeSources) {
+				ts.attempt("LLOYDS-STATE", srcLloyds)
+				ts.lloyds.callbackErr = errRefused
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "shared callback exchange failed",
+			method: http.MethodGet,
+			target: "/callback/truelayer?code=c&state=LLOYDS-STATE",
+			setup: func(ts *threeSources) {
+				ts.attempt("LLOYDS-STATE", srcLloyds)
+				ts.lloyds.callbackErr = errors.New("CANARY-TL-ERR")
+			},
+			wantStatus: http.StatusBadGateway,
+			forbidText: []string{"CANARY-TL-ERR"},
+		},
+		{
+			name:       "status page sync status error",
+			method:     http.MethodGet,
+			target:     "/",
+			header:     signedIn(nil),
+			setup:      func(ts *threeSources) { ts.read.readErr = errors.New("db.internal.test unreachable") },
+			wantStatus: http.StatusServiceUnavailable,
+			forbidText: []string{"db.internal.test"},
+		},
+		{
+			name:       "status page coverage error",
+			method:     http.MethodGet,
+			target:     "/",
+			header:     signedIn(nil),
+			setup:      func(ts *threeSources) { ts.read.coverageErr = errors.New("coverage.internal.test unreachable") },
+			wantStatus: http.StatusServiceUnavailable,
+			forbidText: []string{"coverage.internal.test"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newThree(t, nil)
+			if tc.setup != nil {
+				tc.setup(ts)
+			}
+			rec := do(ts.h, tc.method, tc.target, tc.header)
+			assertStyledErrorPage(t, rec, tc.wantStatus)
+			for _, bad := range tc.forbidText {
+				if strings.Contains(rec.Body.String(), bad) {
+					t.Errorf("error page leaked %q: %s", bad, rec.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestMonzoCallbackErrorNeverReachesTheConnector(t *testing.T) {
+	conn := &fakeConn{}
+	h := newServer(t, conn, &fakeReader{}, nil)
+	rec := do(h, http.MethodGet, "/callback/monzo?error=access_denied&code=c&state=s", nil)
+	assertStyledErrorPage(t, rec, http.StatusBadRequest)
+	if conn.callbackCalls != 0 {
+		t.Fatalf("callbackCalls = %d, want 0", conn.callbackCalls)
+	}
+	if strings.Contains(rec.Body.String(), "access_denied") {
+		t.Fatalf("page echoed error code: %s", rec.Body.String())
 	}
 }
