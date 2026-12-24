@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rknightion/finstore/internal/app"
 	"github.com/rknightion/finstore/internal/telemetry/telemetrytest"
 )
 
@@ -215,5 +216,140 @@ func TestPayeeCategoryAndScopeCommandsTakeFlagsOnly(t *testing.T) {
 	code, _, errOut := runWith(t, nil, "payee", "class", "--key", "n:a", "--class", "spending", "--employer")
 	if code != 1 || !strings.Contains(errOut, "employer") {
 		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestHelpWorksWithoutValidConfigOnEveryCommandGroupAndLeaf(t *testing.T) {
+	badEnv := map[string]string{"FINSTORE_MONZO_WINDOW": "not-a-duration"}
+	targets := [][]string{
+		{},
+		{"serve"},
+		{"bootstrap"},
+		{"migrate"},
+		{"renormalise"},
+		{"account"},
+		{"account", "add"},
+		{"account", "list"},
+		{"account", "accept-difference"},
+		{"account", "accept-gap"},
+		{"account", "end"},
+		{"account", "scope"},
+		{"payee"},
+		{"payee", "list"},
+		{"payee", "show"},
+		{"payee", "merge"},
+		{"payee", "separate"},
+		{"payee", "rename"},
+		{"payee", "class"},
+		{"payee", "category"},
+		{"payee", "recurring"},
+		{"payee", "clear"},
+		{"category"},
+		{"category", "name"},
+		{"category", "clear"},
+		{"txn"},
+		{"txn", "class"},
+		{"txn", "clear"},
+		{"import"},
+		{"load-capture"},
+		{"coverage"},
+		{"healthcheck"},
+		{"version"},
+	}
+	for _, base := range targets {
+		for _, suffix := range []string{"--help", "-h"} {
+			args := append(append([]string(nil), base...), suffix)
+			code, out, errOut := runWith(t, badEnv, args...)
+			if code != 0 || out == "" || errOut != "" {
+				t.Errorf("%v: code=%d stdout=%q stderr=%q, want code 0 with stdout only", args, code, out, errOut)
+			}
+		}
+		helpArgs := append([]string{"help"}, base...)
+		code, out, errOut := runWith(t, badEnv, helpArgs...)
+		if code != 0 || out == "" || errOut != "" {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q, want code 0 with stdout only", helpArgs, code, out, errOut)
+		}
+	}
+	for _, group := range []string{"account", "payee", "category", "txn"} {
+		code, out, errOut := runWith(t, badEnv, group, "help")
+		if code != 0 || out == "" || errOut != "" {
+			t.Errorf("%s help: code=%d stdout=%q stderr=%q, want code 0 with stdout only", group, code, out, errOut)
+		}
+	}
+}
+
+func TestTopLevelHelpMentionsTrueLayerMCPAndInvestmentFiles(t *testing.T) {
+	code, out, errOut := runWith(t, nil, "help")
+	if code != 0 || errOut != "" {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{"TrueLayer", "MCP", "investment file"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("finstore help omits %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestPayeeListAndRecurringRejectKeyFlagAndOmitItFromHelp(t *testing.T) {
+	for _, sub := range []string{"list", "recurring"} {
+		code, out, errOut := runWith(t, nil, "payee", sub, "--key", "x")
+		if code != exitUsage || out != "" || errOut == "" {
+			t.Errorf("payee %s --key x: code=%d stdout=%q stderr=%q, want exit %d on stderr", sub, code, out, errOut, exitUsage)
+		}
+		code, out, errOut = runWith(t, nil, "payee", sub, "--help")
+		if code != 0 || errOut != "" {
+			t.Fatalf("payee %s --help: code=%d stderr=%q", sub, code, errOut)
+		}
+		if strings.Contains(out, "-key") {
+			t.Errorf("payee %s --help mentions -key:\n%s", sub, out)
+		}
+	}
+}
+
+func TestImportHelpListsEveryRegisteredFormat(t *testing.T) {
+	formats := app.ImportFormats()
+	if len(formats) == 0 {
+		t.Fatal("app.ImportFormats() returned no formats")
+	}
+	code, out, errOut := runWith(t, map[string]string{"FINSTORE_MONZO_WINDOW": "not-a-duration"}, "import", "--help")
+	if code != 0 || errOut != "" {
+		t.Fatalf("import --help: code=%d stderr=%q", code, errOut)
+	}
+	for _, format := range formats {
+		if !strings.Contains(out, format) {
+			t.Errorf("import --help omits registered format %q:\n%s", format, out)
+		}
+	}
+}
+
+func TestMissingRequiredFlagsExit64WithoutDatabase(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"account", "accept-difference", "--slug", "bank-joint"}, "--reason"},
+		{[]string{"account", "accept-gap", "--slug", "bank-joint", "--from", "2030-01-31", "--to", "2030-03-01"}, "--reason"},
+		{[]string{"account", "add", "--type", "joint", "--name", "Joint"}, "--slug"},
+		{[]string{"account", "add", "--slug", "bank-joint", "--name", "Joint"}, "--type"},
+		{[]string{"account", "add", "--slug", "bank-joint", "--type", "joint"}, "--name"},
+		{[]string{"account", "add", "--slug", "pf", "--type", "platform", "--name", "Platform"}, "--provider"},
+		{[]string{"load-capture"}, "--dir"},
+		{[]string{"load-capture", "--dir", ""}, "--dir"},
+	}
+	for _, tc := range cases {
+		code, out, errOut := runWith(t, nil, tc.args...)
+		if code != exitUsage || out != "" || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%v: code=%d stdout=%q stderr=%q, want exit %d naming %s", tc.args, code, out, errOut, exitUsage, tc.want)
+		}
+	}
+	for _, args := range [][]string{
+		{"account", "accept-difference", "--slug", "bank-joint", "--reason", "made-up"},
+		{"account", "add", "--slug", "bank-joint", "--type", "joint", "--name", "Joint"},
+		{"load-capture", "--dir", "/tmp/made-up"},
+	} {
+		code, _, errOut := runWith(t, nil, args...)
+		if code != 1 || !strings.Contains(errOut, "FINSTORE_DATABASE_URL") {
+			t.Errorf("%v: code=%d stderr=%q, want exit 1 naming FINSTORE_DATABASE_URL", args, code, errOut)
+		}
 	}
 }
