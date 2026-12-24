@@ -162,10 +162,44 @@ func TestRequire(t *testing.T) {
 	}
 }
 
-func TestRequireNamesOnlyFirstMissing(t *testing.T) {
+func TestRequireNamesAllMissingWithoutValues(t *testing.T) {
 	err := Config{}.Require("bootstrap")
-	if err == nil || !strings.Contains(err.Error(), EnvSuperuserDatabaseURL) || strings.Contains(err.Error(), EnvAppPassword) {
-		t.Errorf("error = %v", err)
+	if err == nil {
+		t.Fatal("want error for bootstrap with no settings")
+	}
+	for _, name := range []string{EnvSuperuserDatabaseURL, EnvAppPassword, EnvOwnerPassword} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("bootstrap error = %q, want %s", err, name)
+		}
+	}
+
+	const canary = "SECRET-CANARY-VALUE"
+	c, loadErr := Load(env(map[string]string{EnvAppPassword: canary}))
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	err = c.Require("bootstrap")
+	if err == nil {
+		t.Fatal("want error for partial bootstrap settings")
+	}
+	if !strings.Contains(err.Error(), EnvSuperuserDatabaseURL) || !strings.Contains(err.Error(), EnvOwnerPassword) {
+		t.Errorf("partial bootstrap error = %q, want both missing variables", err)
+	}
+	if strings.Contains(err.Error(), EnvAppPassword) {
+		t.Errorf("partial bootstrap error = %q, must not name set variable %s", err, EnvAppPassword)
+	}
+	if strings.Contains(err.Error(), canary) {
+		t.Errorf("error leaks set value: %q", err)
+	}
+
+	err = Config{}.Require("serve")
+	if err == nil {
+		t.Fatal("want error for serve with no settings")
+	}
+	for _, name := range []string{EnvDatabaseURL, EnvPublicURL, EnvAllowedEmails, EnvMonzoClientID, EnvMonzoClientSecret} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("serve error = %q, want %s", err, name)
+		}
 	}
 }
 

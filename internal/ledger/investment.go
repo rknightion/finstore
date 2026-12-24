@@ -70,7 +70,7 @@ func (a *applier) importInvestment(ctx context.Context, platform store.Account, 
 	}
 	raw, err := n.NormaliseInvestmentFile(File{Seq: f.Seq, AccountSlug: f.AccountSlug, Format: f.Format, Body: f.Body}, a.l.loc)
 	if err != nil {
-		return rejected("check_failed")
+		return rejectedErr("check_failed", err)
 	}
 	res, ok := sanitiseInvestmentResult(provider, raw)
 	if !ok {
@@ -242,7 +242,7 @@ func (a *applier) storedDocs(ctx context.Context, platform store.Account) ([]sto
 		}
 		raw, err := n.NormaliseInvestmentFile(File{Seq: f.Seq, AccountSlug: f.AccountSlug, Format: f.Format, Body: f.Body}, a.l.loc)
 		if err != nil {
-			return nil, rejected("check_failed")
+			return nil, rejectedErr("check_failed", err)
 		}
 		res, ok := sanitiseInvestmentResult(provider, raw)
 		if !ok {
