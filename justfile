@@ -172,6 +172,24 @@ schema-docs-check:
     {{ just_executable() }} schema-docs "$fresh/schema" </dev/null
     diff -r docs/schema "$fresh/schema" || { echo "docs/schema is out of date: run 'just schema-docs' and commit the result" >&2; exit 1; }
 
+# Run the CI docs check (page kinds, links and docs.toml navigation) using the pin in .github/workflows/ci.yml
+[group('check')]
+[no-exit-message]
+docs-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pin="$(sed -nE "s|^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*['\"]?rknightion/[.]github/[.]github/actions/docs-check@([0-9A-Za-z._-]+).*|\2|p" .github/workflows/ci.yml | head -n1 || true)"
+    if [ -z "$pin" ]; then
+        echo "docs-check: no docs-check pin found in .github/workflows/ci.yml" >&2
+        exit 1
+    fi
+    (
+        cache_dir="${UV_CACHE_DIR:-}"
+        for name in "${!UV_@}"; do unset "$name"; done
+        if [ -n "$cache_dir" ]; then export UV_CACHE_DIR="$cache_dir"; fi
+        exec uv run --no-config --quiet "https://raw.githubusercontent.com/rknightion/.github/${pin}/.github/actions/docs-check/docs_check.py"
+    )
+
 # Run diff-scoped mutation testing on internal/ledger against base (default origin/main). Needs the PostgreSQL 18 server binaries on PATH.
 [group('check')]
 [no-exit-message]
@@ -221,7 +239,7 @@ mutate-diff base="origin/main": _install-gremlins
 
 # The pre-commit gate: Go, PostgreSQL and Python tooling
 [group('check')]
-check: fmt-check lint typecheck vet test tidy-check schema-docs-check build vuln
+check: fmt-check lint typecheck vet test tidy-check schema-docs-check docs-check build vuln
 
 # Workstation feedback for Go edits since HEAD. Checks the working tree and its Go dependents.
 # Unclear scope, shared files, and an empty change set use the full gate. Commit gates use `just check`.
