@@ -8858,7 +8858,8 @@
       "name": "agent.normalise_payee_name",
       "return_type": "text",
       "arguments": "p_name text",
-      "type": "FUNCTION"
+      "type": "FUNCTION",
+      "comment": "The payee name key for n: payees. Rules, applied in order to the lowercased name: (0) date tokens (2026-11-01, 01/11/2026, 01nov26) are dropped; (1) every run of characters other than letters, digits, \u0026 and apostrophe becomes one space; (2) tokens of six or more characters containing a digit are dropped, then a trailing run of all-digit tokens; (3) a leading \"\u003cword\u003e re \" collector prefix is dropped when a merchant follows it; (4) trailing ltd, limited, plc, llp, inc and uk tokens are dropped; (5) the result is trimmed, and an empty result, like a null name, returns NULL so a view can fall through to the x: key. These are tuning values: a change needs a test reporting which fixture keys change."
     },
     {
       "name": "raw.json_body",
