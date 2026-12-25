@@ -793,7 +793,7 @@ func importStatement(ctx context.Context, e Env, t cliTelemetry, slug, format, n
 		}
 		return finish(result)
 	})
-	if err != nil && err != errDryRunRollback {
+	if err != nil && !errors.Is(err, errDryRunRollback) {
 		return e.fail(err)
 	}
 	out := e.Stdout
