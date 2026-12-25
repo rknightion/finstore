@@ -52,8 +52,11 @@ func newTraced(t *testing.T, extraAllowed ...string) *traced {
 	}
 	tl := func(name, label string, conn *fakeConn) Source {
 		return Source{
-			Name: name, Label: label, ConnectPath: "/connect/" + strings.ReplaceAll(name, ":", "/"),
+			Name: name, Label: label,
+			ConnectPath:  "/connect/" + strings.ReplaceAll(name, ":", "/"),
+			SyncPath:     "/sync/" + strings.ReplaceAll(name, ":", "/"),
 			CallbackPath: "/callback/truelayer", AuthURL: "https://auth.truelayer.test", Connector: conn,
+			Sync:      conn.Sync,
 			IsRefusal: func(err error) bool { return errors.Is(err, errRefused) },
 		}
 	}
@@ -388,6 +391,8 @@ func TestTheSignedInAddressLeaksNothing(t *testing.T) {
 	}{
 		"connect starts":          {http.MethodPost, "/connect/monzo", map[string]string{authHeader: canary, "Sec-Fetch-Site": "same-origin"}, http.StatusOK},
 		"connect cross site":      {http.MethodPost, "/connect/monzo", map[string]string{authHeader: canary}, http.StatusBadRequest},
+		"sync starts":             {http.MethodPost, "/sync/monzo", map[string]string{authHeader: canary, "Sec-Fetch-Site": "same-origin"}, http.StatusSeeOther},
+		"sync cross site":         {http.MethodPost, "/sync/monzo", map[string]string{authHeader: canary}, http.StatusBadRequest},
 		"TrueLayer connect":       {http.MethodPost, "/connect/truelayer/ob-lloyds", map[string]string{authHeader: canary, "Sec-Fetch-Site": "same-origin"}, http.StatusOK},
 		"status page":             {http.MethodGet, "/", map[string]string{authHeader: canary}, http.StatusOK},
 		"another identity header": {http.MethodPost, "/connect/monzo", map[string]string{authHeader: canary, "Sec-Fetch-Site": "same-origin", "X-Forwarded-User": canary}, http.StatusOK},

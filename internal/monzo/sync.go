@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rknightion/finstore/internal/bankhttp"
 	"github.com/rknightion/finstore/internal/consent"
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
+	"github.com/rknightion/finstore/internal/telemetry"
 )
 
 // Scheduled run kinds and the period each fetches.
@@ -30,8 +32,71 @@ var errBackfillStarted = errors.New("monzo: a full-history fetch started")
 // it reads the balance, fetches the period ending just after that reading, reads the balance
 // again and reads the pots (see syncAccount for the fetches written). It then
 // catches the projection up. It does nothing and returns nil when there is no active consent or a
-// full-history fetch is running. Lost permissions end the consent and return ErrConsentLost.
+// full-history fetch is running. When another sync is already in progress, KindHourly skips and
+// returns nil, whereas KindNightly waits (respecting ctx.Done()) so the 89-day window is not
+// dropped by an overlapping 7-day run. Lost permissions end the consent and return ErrConsentLost.
 func (w *Worker) RunScheduled(ctx context.Context, kind string) error {
+	switch kind {
+	case KindHourly:
+		select {
+		case w.syncSem <- struct{}{}:
+		default:
+			w.log.InfoContext(ctx, "monzo scheduled sync skipped: run already in progress", semconv.LogKind, kind)
+			return nil
+		}
+	case KindNightly:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case w.syncSem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	default:
+		return fmt.Errorf("monzo: unknown scheduled run kind %q", kind)
+	}
+	defer func() { <-w.syncSem }()
+	return w.runScheduled(ctx, kind)
+}
+
+// SyncNow starts an on-demand hourly sync in the background and returns true when one was
+// started. It returns false without starting a run if a full-history fetch or another sync
+// (scheduled or on-demand) is already in progress, or if the worker is closing. The background run
+// links to the span ctx carries (the status page POST).
+func (w *Worker) SyncNow(ctx context.Context) bool {
+	if w.backfilling.Load() > 0 {
+		w.log.InfoContext(ctx, "monzo on-demand sync skipped: full-history fetch running", semconv.LogKind, KindHourly)
+		return false
+	}
+	select {
+	case w.syncSem <- struct{}{}:
+	default:
+		w.log.InfoContext(ctx, "monzo on-demand sync skipped: run already in progress", semconv.LogKind, KindHourly)
+		return false
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		<-w.syncSem
+		return false
+	}
+	w.bg.Add(1)
+	w.mu.Unlock()
+	link := trace.LinkFromContext(ctx)
+	go func() {
+		defer w.bg.Done()
+		defer func() { <-w.syncSem }()
+		sctx, cancel := context.WithTimeout(telemetry.WithLink(w.bgCtx, link), DefaultSyncTimeout)
+		defer cancel()
+		if err := w.runScheduled(sctx, KindHourly); err != nil && w.bgCtx.Err() == nil {
+			w.log.ErrorContext(sctx, "monzo on-demand sync failed", semconv.LogErrorCategory, category(err))
+		}
+	}()
+	return true
+}
+
+func (w *Worker) runScheduled(ctx context.Context, kind string) error {
 	var period time.Duration
 	switch kind {
 	case KindHourly:

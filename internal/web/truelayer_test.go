@@ -23,14 +23,18 @@ func TestSourcesAreValidatedAtStart(t *testing.T) {
 		return s
 	}
 	cases := map[string][]Source{
-		"none":             nil,
-		"no connector":     {with(func(s *Source) { s.Connector = nil })},
-		"no name":          {with(func(s *Source) { s.Name = "" })},
-		"relative auth":    {with(func(s *Source) { s.AuthURL = "/login" })},
-		"no connect route": {with(func(s *Source) { s.ConnectPath = "" })},
-		"no callback":      {with(func(s *Source) { s.CallbackPath = "" })},
-		"duplicate name":   {good, with(func(s *Source) { s.ConnectPath, s.CallbackPath = "/connect/x", "/callback/x" })},
-		"duplicate route":  {good, with(func(s *Source) { s.Name, s.CallbackPath = "other", "/callback/x" })},
+		"none":              nil,
+		"no connector":      {with(func(s *Source) { s.Connector = nil })},
+		"no sync func":      {with(func(s *Source) { s.Sync = nil })},
+		"no name":           {with(func(s *Source) { s.Name = "" })},
+		"relative auth":     {with(func(s *Source) { s.AuthURL = "/login" })},
+		"no connect route":  {with(func(s *Source) { s.ConnectPath = "" })},
+		"no sync route":     {with(func(s *Source) { s.SyncPath = "" })},
+		"no callback":       {with(func(s *Source) { s.CallbackPath = "" })},
+		"duplicate name":    {good, with(func(s *Source) { s.ConnectPath, s.SyncPath, s.CallbackPath = "/connect/x", "/sync/x", "/callback/x" })},
+		"duplicate route":   {good, with(func(s *Source) { s.Name, s.SyncPath, s.CallbackPath = "other", "/sync/x", "/callback/x" })},
+		"duplicate sync":    {good, with(func(s *Source) { s.Name, s.ConnectPath, s.CallbackPath = "other", "/connect/x", "/callback/x" })},
+		"same connect sync": {with(func(s *Source) { s.SyncPath = s.ConnectPath })},
 	}
 	for name, sources := range cases {
 		if _, err := New(options(io.Discard, sources...), &fakeReader{}); err == nil {
@@ -221,6 +225,7 @@ func TestMonzoOnlyHasNoTrueLayerRoutesOrSection(t *testing.T) {
 	}
 	for _, r := range []struct{ method, target string }{
 		{http.MethodPost, "/connect/truelayer/ob-lloyds"},
+		{http.MethodPost, "/sync/truelayer/ob-lloyds"},
 		{http.MethodGet, "/callback/truelayer?code=c&state=s"},
 	} {
 		if rec := do(h, r.method, r.target, signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"})); rec.Code != http.StatusNotFound {
@@ -246,4 +251,46 @@ func continueTarget(t *testing.T, rec *httptest.ResponseRecorder) string {
 		t.Fatalf("refresh %q and link %q differ", refresh[1], link[1])
 	}
 	return html.UnescapeString(link[1])
+}
+
+func TestTrueLayerSyncRoutesAndActiveOnlyButtons(t *testing.T) {
+	ts := newThree(t, nil)
+	ts.read.sources = []store.SyncStatusRow{
+		{Source: "monzo", ConsentState: new(store.ConsentLost)},
+		{Source: srcLloyds, ConsentState: new(store.ConsentActive)},
+	}
+	body := do(ts.h, http.MethodGet, "/", signedIn(nil)).Body.String()
+	if strings.Contains(body, `action="/sync/monzo"`) {
+		t.Errorf("lost monzo source shows a sync form:\n%s", body)
+	}
+	if !strings.Contains(body, `action="/sync/truelayer/ob-lloyds"`) || !strings.Contains(body, `aria-label="Sync now: Lloyds (TrueLayer)">Sync now<`) {
+		t.Errorf("active Lloyds source lacks its Sync now button:\n%s", body)
+	}
+	if strings.Contains(body, `action="/sync/truelayer/ob-monzo"`) {
+		t.Errorf("unconnected TrueLayer Monzo source shows a sync form:\n%s", body)
+	}
+
+	for path, count := range map[string]*int{
+		"/sync/truelayer/ob-lloyds": &ts.lloyds.syncCalls,
+		"/sync/truelayer/ob-monzo":  &ts.tlMonzo.syncCalls,
+	} {
+		for _, site := range []string{"", "cross-site", "same-site", "none"} {
+			if rec := do(ts.h, http.MethodPost, path, signedIn(map[string]string{"Sec-Fetch-Site": site})); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s with Sec-Fetch-Site %q: %d, want 400", path, site, rec.Code)
+			}
+		}
+		if rec := do(ts.h, http.MethodPost, path, map[string]string{authHeader: "other@example.com", "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusNotFound {
+			t.Errorf("%s by disallowed user: %d, want 404", path, rec.Code)
+		}
+		if *count != 0 {
+			t.Fatalf("%s triggered sync on refused request", path)
+		}
+		rec := do(ts.h, http.MethodPost, path, signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+			t.Fatalf("%s: %d to %q, want 303 to /", path, rec.Code, rec.Header().Get("Location"))
+		}
+		if *count != 1 {
+			t.Fatalf("%s syncCalls = %d, want 1", path, *count)
+		}
+	}
 }

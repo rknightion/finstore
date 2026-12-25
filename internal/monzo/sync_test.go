@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -437,4 +438,131 @@ func TestFetchCompleteIsWrittenBeforeTheClosingBalanceSoTheCheckSeesDisappearanc
 		t.Fatalf("%d pages and %d closing balances in the nightly period fetch", pages, balances)
 	}
 	h.requireReconciled("acc_test_1")
+}
+
+func TestNightlySyncWaitsForInProgressSyncWhileHourlyAndSyncNowSkip(t *testing.T) {
+	t.Parallel()
+	h := connected(t, nil)
+
+	armAccountsGate := func() (hit <-chan struct{}, release func()) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		hitCh := make(chan struct{})
+		relCh := make(chan struct{})
+		var hitOnce, relOnce sync.Once
+		rel := func() { relOnce.Do(func() { close(relCh) }) }
+		t.Cleanup(rel)
+		h.around = func(w http.ResponseWriter, r *http.Request, serve http.Handler) {
+			if r.URL.Path == pathAccounts {
+				hitOnce.Do(func() { close(hitCh) })
+				select {
+				case <-relCh:
+				case <-r.Context().Done():
+				}
+			}
+			serve.ServeHTTP(w, r)
+		}
+		return hitCh, rel
+	}
+	clearGate := func() {
+		h.mu.Lock()
+		h.around = nil
+		h.mu.Unlock()
+	}
+
+	// Start an on-demand sync and pause it in flight.
+	hit, release := armAccountsGate()
+	if !h.w.SyncNow(context.Background()) {
+		t.Fatal("first SyncNow returned false, want true")
+	}
+	select {
+	case <-hit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("SyncNow did not reach /accounts")
+	}
+
+	// While it is running: a second SyncNow and KindHourly skip, a cancelled KindNightly returns
+	// context.Canceled, and a live KindNightly waits instead of being dropped.
+	if h.w.SyncNow(context.Background()) {
+		t.Fatal("second SyncNow returned true while sync in progress")
+	}
+	if err := h.w.RunScheduled(context.Background(), KindHourly); err != nil {
+		t.Fatalf("concurrent KindHourly: %v", err)
+	}
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancelNightlyDone := make(chan error, 1)
+	go func() { cancelNightlyDone <- h.w.RunScheduled(cancelledCtx, KindNightly) }()
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	if err := <-cancelNightlyDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled KindNightly = %v, want context.Canceled", err)
+	}
+
+	clearGate()
+	nightlyDone := make(chan error, 1)
+	go func() { nightlyDone <- h.w.RunScheduled(context.Background(), KindNightly) }()
+	select {
+	case err := <-nightlyDone:
+		t.Fatalf("KindNightly returned early (%v) while SyncNow was still running", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	release()
+	h.w.Wait()
+	if err := <-nightlyDone; err != nil {
+		t.Fatalf("waiting KindNightly: %v", err)
+	}
+
+	runsOfKind := func(kind string) []store.Run {
+		rows, err := h.st.DB().Query(context.Background(), `SELECT id FROM sync.run WHERE source = $1 AND kind = $2 ORDER BY id`, Source, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []store.Run
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, mustRun(t, h.st, id))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	hourlyRuns := runsOfKind(KindHourly)
+	nightlyRuns := runsOfKind(KindNightly)
+	if len(hourlyRuns) != 1 || hourlyRuns[0].Outcome == nil || *hourlyRuns[0].Outcome != outcomeOK {
+		t.Fatalf("hourly runs = %+v, want 1 ok run", hourlyRuns)
+	}
+	if len(nightlyRuns) != 1 || nightlyRuns[0].Outcome == nil || *nightlyRuns[0].Outcome != outcomeOK {
+		t.Fatalf("nightly runs = %+v, want 1 ok run", nightlyRuns)
+	}
+	if nightlyRuns[0].StartedAt.Before(*hourlyRuns[0].FinishedAt) {
+		t.Fatalf("nightly started at %v before hourly finished at %v", nightlyRuns[0].StartedAt, *hourlyRuns[0].FinishedAt)
+	}
+
+	// While KindNightly is running, SyncNow still returns false and starts no second run.
+	hit2, release2 := armAccountsGate()
+	nightly2Done := make(chan error, 1)
+	go func() { nightly2Done <- h.w.RunScheduled(context.Background(), KindNightly) }()
+	select {
+	case <-hit2:
+	case <-time.After(10 * time.Second):
+		t.Fatal("second KindNightly did not reach /accounts")
+	}
+	if h.w.SyncNow(context.Background()) {
+		t.Fatal("SyncNow returned true while KindNightly was running")
+	}
+	clearGate()
+	release2()
+	if err := <-nightly2Done; err != nil {
+		t.Fatalf("second KindNightly: %v", err)
+	}
+	if got := len(runsOfKind(KindHourly)); got != 1 {
+		t.Fatalf("hourly runs = %d, want 1 (SyncNow during nightly must not start one)", got)
+	}
 }
