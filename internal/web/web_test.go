@@ -39,8 +39,18 @@ type fakeConn struct {
 	callbackErr    error
 	gotState       string
 	gotCode        string
+	syncCalls      int
 	// onCallback, when set, runs inside HandleCallback with its context.
 	onCallback func(ctx context.Context)
+	// onSync, when set, runs inside Sync with its context.
+	onSync func(ctx context.Context)
+}
+
+func (f *fakeConn) Sync(ctx context.Context) {
+	f.syncCalls++
+	if f.onSync != nil {
+		f.onSync(ctx)
+	}
 }
 
 func (f *fakeConn) AuthoriseURL(context.Context) (string, error) {
@@ -122,8 +132,9 @@ func options(logTo io.Writer, sources ...Source) Options {
 
 func monzoSource(conn *fakeConn) Source {
 	return Source{
-		Name: "monzo", Label: "Monzo", ConnectPath: "/connect/monzo", CallbackPath: "/callback/monzo",
-		AuthURL: "https://auth.bank.test/", Connector: conn,
+		Name: "monzo", Label: "Monzo", ConnectPath: "/connect/monzo", SyncPath: "/sync/monzo",
+		CallbackPath: "/callback/monzo", AuthURL: "https://auth.bank.test/", Connector: conn,
+		Sync:      conn.Sync,
 		IsRefusal: func(err error) bool { return errors.Is(err, errRefused) },
 	}
 }
@@ -153,8 +164,11 @@ func newThree(t *testing.T, logTo io.Writer) *threeSources {
 	}
 	tl := func(name, label string, conn *fakeConn) Source {
 		return Source{
-			Name: name, Label: label, ConnectPath: "/connect/" + strings.ReplaceAll(name, ":", "/"),
+			Name: name, Label: label,
+			ConnectPath:  "/connect/" + strings.ReplaceAll(name, ":", "/"),
+			SyncPath:     "/sync/" + strings.ReplaceAll(name, ":", "/"),
 			CallbackPath: "/callback/truelayer", AuthURL: "https://auth.truelayer.test", Connector: conn,
+			Sync:      conn.Sync,
 			IsRefusal: func(err error) bool { return errors.Is(err, errRefused) },
 		}
 	}
@@ -220,8 +234,11 @@ func TestPagesAnswer404ToAnyoneNotOnTheAllowList(t *testing.T) {
 			if rec := do(h, http.MethodPost, "/connect/monzo", post); rec.Code != http.StatusNotFound {
 				t.Errorf("POST /connect/monzo = %d, want 404", rec.Code)
 			}
-			if conn.authoriseCalls != 0 {
-				t.Errorf("a connect attempt was started for a caller not on the allow-list")
+			if rec := do(h, http.MethodPost, "/sync/monzo", post); rec.Code != http.StatusNotFound {
+				t.Errorf("POST /sync/monzo = %d, want 404", rec.Code)
+			}
+			if conn.authoriseCalls != 0 || conn.syncCalls != 0 {
+				t.Errorf("a connect or sync ran for a caller not on the allow-list")
 			}
 		})
 	}
@@ -1069,5 +1086,69 @@ func TestPagesHaveMainLandmarkAndRedirectHasViewportAndH1(t *testing.T) {
 				t.Errorf("%s page CSP %q lacks style hash %s", tc.name, csp, wantHash)
 			}
 		})
+	}
+}
+
+// AC1: the Sync now button and its form appear only for sources whose consent is active.
+func TestStatusPageShowsSyncNowOnlyForActiveConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		state    *string
+		wantSync bool
+	}{
+		{name: "not connected", state: nil, wantSync: false},
+		{name: "awaiting_approval", state: new(store.ConsentAwaitingApproval), wantSync: false},
+		{name: "active", state: new(store.ConsentActive), wantSync: true},
+		{name: "lost", state: new(store.ConsentLost), wantSync: false},
+		{name: "expired", state: new(store.ConsentExpired), wantSync: false},
+		{name: "replaced", state: new(store.ConsentReplaced), wantSync: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sources []store.SyncStatusRow
+			if tc.state != nil {
+				sources = []store.SyncStatusRow{{Source: "monzo", ConsentState: tc.state}}
+			}
+			body := do(newServer(t, &fakeConn{}, &fakeReader{sources: sources}, nil), http.MethodGet, "/", signedIn(nil)).Body.String()
+			if got := strings.Contains(body, `action="/sync/monzo"`); got != tc.wantSync {
+				t.Errorf("has sync form = %v, want %v\n%s", got, tc.wantSync, body)
+			}
+			if got := strings.Contains(body, ">Sync now<"); got != tc.wantSync {
+				t.Errorf("has Sync now button = %v, want %v\n%s", got, tc.wantSync, body)
+			}
+		})
+	}
+}
+
+// AC2 & AC3: a same-origin POST triggers Sync and redirects 303 to /; a cross-site POST gets
+// 400 without triggering Sync, a disallowed user gets 404, and GET gets 405.
+func TestSyncRouteEnforcesAllowListSameOriginAndRedirects303(t *testing.T) {
+	for _, site := range []string{"", "cross-site", "same-site", "none"} {
+		conn := &fakeConn{}
+		h := newServer(t, conn, &fakeReader{}, nil)
+		rec := do(h, http.MethodPost, "/sync/monzo", signedIn(map[string]string{"Sec-Fetch-Site": site}))
+		assertStyledErrorPage(t, rec, http.StatusBadRequest)
+		if conn.syncCalls != 0 {
+			t.Errorf("Sec-Fetch-Site %q triggered sync", site)
+		}
+	}
+
+	conn := &fakeConn{}
+	h := newServer(t, conn, &fakeReader{}, nil)
+	if rec := do(h, http.MethodPost, "/sync/monzo", map[string]string{authHeader: "other@example.com", "Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusNotFound {
+		t.Errorf("disallowed user: %d, want 404", rec.Code)
+	}
+	if rec := do(h, http.MethodGet, "/sync/monzo", signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"})); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /sync/monzo: %d, want 405", rec.Code)
+	}
+	if conn.syncCalls != 0 {
+		t.Fatalf("refused requests triggered %d sync calls", conn.syncCalls)
+	}
+
+	rec := do(h, http.MethodPost, "/sync/monzo", signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("same-origin POST /sync/monzo: %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
+	}
+	if conn.syncCalls != 1 {
+		t.Fatalf("syncCalls = %d, want 1", conn.syncCalls)
 	}
 }

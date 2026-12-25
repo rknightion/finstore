@@ -55,23 +55,26 @@ type Reader interface {
 	ConnectAttemptSource(ctx context.Context, stateSHA256 []byte, now time.Time) (string, error)
 }
 
-// Source is one bank connection the pages offer: a section on the status page, a connect route
-// and a callback.
+// Source is one bank connection the pages offer: a section on the status page, a connect route,
+// a sync route and a callback.
 type Source struct {
 	// Name is the source name as sync.consent and agent.sync_status hold it.
 	Name string
 	// Label names the connection on the page.
 	Label string
-	// ConnectPath is the POST route that starts a connect attempt; CallbackPath is where the bank
-	// sends the browser back. Sources that share a callback path are told apart by the source of
-	// the attempt the state belongs to, read before anything consumes it.
-	ConnectPath, CallbackPath string
+	// ConnectPath is the POST route that starts a connect attempt; SyncPath is the POST route that
+	// starts an on-demand sync; CallbackPath is where the bank sends the browser back. Sources that
+	// share a callback path are told apart by the source of the attempt the state belongs to, read
+	// before anything consumes it.
+	ConnectPath, SyncPath, CallbackPath string
 	// AuthURL is the bank's login URL; a submitted connect form may redirect to its origin.
 	AuthURL string
 	// ConnectNotice is shown above the connect button before a consent exists, ReconnectNotice
 	// after. Either may be empty.
 	ConnectNotice, ReconnectNotice string
 	Connector                      Connector
+	// Sync starts an on-demand sync in the background and returns at once.
+	Sync func(ctx context.Context)
 	// IsRefusal reports whether an error from Connector.HandleCallback means the state value was
 	// unknown, expired or already used.
 	IsRefusal func(error) bool
@@ -189,14 +192,14 @@ func New(opts Options, read Reader) (*Server, error) {
 	callbacks := map[string]map[string]Source{}
 	for i, src := range opts.Sources {
 		switch {
-		case src.Name == "" || src.Label == "" || src.Connector == nil:
-			return nil, fmt.Errorf("web: source %d lacks a name, a label or a connector", i)
-		case !strings.HasPrefix(src.ConnectPath, "/") || !strings.HasPrefix(src.CallbackPath, "/"):
-			return nil, fmt.Errorf("web: source %d lacks a connect or callback path", i)
-		case names[src.Name] || routes[src.ConnectPath]:
-			return nil, fmt.Errorf("web: source %d repeats a name or a connect path", i)
+		case src.Name == "" || src.Label == "" || src.Connector == nil || src.Sync == nil:
+			return nil, fmt.Errorf("web: source %d lacks a name, a label, a connector or a sync trigger", i)
+		case !strings.HasPrefix(src.ConnectPath, "/") || !strings.HasPrefix(src.SyncPath, "/") || !strings.HasPrefix(src.CallbackPath, "/"):
+			return nil, fmt.Errorf("web: source %d lacks a connect, sync or callback path", i)
+		case names[src.Name] || routes[src.ConnectPath] || routes[src.SyncPath] || src.ConnectPath == src.SyncPath:
+			return nil, fmt.Errorf("web: source %d repeats a name or a route", i)
 		}
-		names[src.Name], routes[src.ConnectPath] = true, true
+		names[src.Name], routes[src.ConnectPath], routes[src.SyncPath] = true, true, true
 		u, err := url.Parse(src.AuthURL)
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			return nil, fmt.Errorf("web: source %d's bank login URL is not an absolute URL", i)
@@ -228,6 +231,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	for _, src := range s.opts.Sources {
 		mux.Handle("POST "+src.ConnectPath, s.logged(src.ConnectPath, s.allowed(s.connect(src))))
+		mux.Handle("POST "+src.SyncPath, s.logged(src.SyncPath, s.allowed(s.sync(src))))
 	}
 	for path, group := range s.callbacks {
 		var h http.Handler
@@ -310,6 +314,21 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok\n"))
+}
+
+// sync starts an on-demand sync for src in the background and redirects to the status page. It
+// accepts only a same-origin form post, so another site cannot trigger a sync from the signed-in
+// user's browser.
+func (s *Server) sync(src Source) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			// Not 403: the proxy in front may rewrite a 403 into a login redirect.
+			s.renderError(w, http.StatusBadRequest, "This request must come from the status page.")
+			return
+		}
+		src.Sync(r.Context())
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
 }
 
 // connect starts a connect attempt for src. It accepts only a same-origin form post, so another
@@ -499,6 +518,8 @@ type pageSource struct {
 	Name          string
 	Label         string
 	ConnectPath   string
+	SyncPath      string
+	CanSync       bool
 	Notice        string
 	ConsentState  string
 	ConsentDetail string
@@ -590,6 +611,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			Name:          cfg.Name,
 			Label:         cfg.Label,
 			ConnectPath:   cfg.ConnectPath,
+			SyncPath:      cfg.SyncPath,
 			Notice:        cfg.ConnectNotice,
 			ConsentState:  "not connected",
 			ConsentDetail: consentEndReason(row.ConsentState, row.EndReason),
@@ -605,6 +627,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		if row.ConsentState != nil {
 			ps.ConsentState = strings.ReplaceAll(*row.ConsentState, "_", " ")
 			ps.Connected = true
+			if *row.ConsentState == store.ConsentActive {
+				ps.CanSync = true
+			}
 			if *row.ConsentState == store.ConsentActive || *row.ConsentState == store.ConsentAwaitingApproval {
 				ps.Notice = cfg.ReconnectNotice
 			}

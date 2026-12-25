@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rknightion/finstore/internal/consent"
 	"github.com/rknightion/finstore/internal/semconv"
@@ -47,11 +48,50 @@ func (w *Worker) SyncMissedSince(ctx context.Context, slot time.Time) (bool, err
 // SyncDays days and then its balance; for Lloyds with the cards scope in /me, the same for each
 // credit card; then the optional reads (pending transactions, the Monzo card list, /info once a
 // local day). It holds the writer lock for the run and catches the projection up at the end. It
-// does nothing and returns nil when there is no active consent. A refused refresh or data call
-// ends the consent and returns ErrConsentLost, except on an optional read, which never ends it;
-// the daily limit or a 429 on a ledger read ends the run partial with rate_limited and leaves the
-// consent alone.
+// does nothing and returns nil when there is no active consent or another sync is already in
+// progress. A refused refresh or data call ends the consent and returns ErrConsentLost, except on
+// an optional read, which never ends it; the daily limit or a 429 on a ledger read ends the run
+// partial with rate_limited and leaves the consent alone.
 func (w *Worker) RunScheduled(ctx context.Context) error {
+	if !w.syncing.CompareAndSwap(false, true) {
+		w.log.InfoContext(ctx, "truelayer scheduled sync skipped: run already in progress")
+		return nil
+	}
+	defer w.syncing.Store(false)
+	return w.runSync(ctx)
+}
+
+// SyncNow starts an on-demand sync in the background and returns true when one was started. It
+// returns false without starting a run if another sync (scheduled or on-demand) is already in
+// progress or the worker is closing. The background run links to the span ctx carries (the status
+// page POST).
+func (w *Worker) SyncNow(ctx context.Context) bool {
+	if !w.syncing.CompareAndSwap(false, true) {
+		w.log.InfoContext(ctx, "truelayer on-demand sync skipped: run already in progress")
+		return false
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		w.syncing.Store(false)
+		return false
+	}
+	w.bg.Add(1)
+	w.mu.Unlock()
+	link := trace.LinkFromContext(ctx)
+	go func() {
+		defer w.bg.Done()
+		defer w.syncing.Store(false)
+		sctx, cancel := context.WithTimeout(telemetry.WithLink(w.bgCtx, link), 2*w.opts.RunTimeout)
+		defer cancel()
+		if err := w.runSync(sctx); err != nil && w.bgCtx.Err() == nil {
+			w.log.ErrorContext(sctx, "truelayer on-demand sync failed", semconv.LogErrorCategory, category(err))
+		}
+	}()
+	return true
+}
+
+func (w *Worker) runSync(ctx context.Context) error {
 	cur, err := w.consents.Current(ctx, w.st.DB())
 	if errors.Is(err, consent.ErrNoConsent) {
 		return nil

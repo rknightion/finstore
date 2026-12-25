@@ -24,6 +24,11 @@
 <dt>Last run</dt><dd>{{.LastOutcome}}</dd>
 </dl>
 {{with .PendingNote}}<p class="warn">{{.}}</p>{{end}}
+{{if .CanSync}}
+<form method="post" action="{{.SyncPath}}">
+<button type="submit" aria-label="Sync now: {{.Label}}">Sync now</button>
+</form>
+{{end}}
 <form method="post" action="{{.ConnectPath}}">
 {{with .Notice}}<p class="warn">{{.}}</p>{{end}}
 <button type="submit">{{if .Connected}}Reconnect{{else}}Connect{{end}} {{.Label}}</button>

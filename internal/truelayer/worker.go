@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -109,13 +110,16 @@ type Worker struct {
 	tokens   *tokens
 	api      *api
 
+	// syncing serialises scheduled and on-demand syncs so at most one runs at a time.
+	syncing atomic.Bool
+
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bg       sync.WaitGroup
-	// mu guards cancelConnect, which cancels the background work of the last connect: a newer
-	// connect replaces its token, so its work is pointless.
+	// mu guards cancelConnect and closed, which stops new background work during Close.
 	mu            sync.Mutex
 	cancelConnect context.CancelFunc
+	closed        bool
 
 	// afterApprove, set only by tests, runs between a connect's approval and its fetch.
 	afterApprove func(ctx context.Context)
@@ -557,6 +561,9 @@ func (w *Worker) Wait() { w.bg.Wait() }
 
 // Close cancels background work and waits for it to finish.
 func (w *Worker) Close() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
 	w.bgCancel()
 	w.bg.Wait()
 }
@@ -567,12 +574,17 @@ func (w *Worker) Close() {
 func (w *Worker) goConnect(link trace.Link, fn func(ctx context.Context)) {
 	ctx, cancel := context.WithCancel(w.bgCtx)
 	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		cancel()
+		return
+	}
 	if w.cancelConnect != nil {
 		w.cancelConnect()
 	}
 	w.cancelConnect = cancel
-	w.mu.Unlock()
 	w.bg.Add(1)
+	w.mu.Unlock()
 	go func() {
 		defer w.bg.Done()
 		defer cancel()

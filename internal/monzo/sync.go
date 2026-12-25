@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/rknightion/finstore/internal/bankhttp"
 	"github.com/rknightion/finstore/internal/consent"
 	"github.com/rknightion/finstore/internal/semconv"
 	"github.com/rknightion/finstore/internal/store"
+	"github.com/rknightion/finstore/internal/telemetry"
 )
 
 // Scheduled run kinds and the period each fetches.
@@ -29,9 +31,58 @@ var errBackfillStarted = errors.New("monzo: a full-history fetch started")
 // RunScheduled runs one scheduled sync of kind KindHourly or KindNightly: for each open account
 // it reads the balance, fetches the period ending just after that reading, reads the balance
 // again and reads the pots (see syncAccount for the fetches written). It then
-// catches the projection up. It does nothing and returns nil when there is no active consent or a
-// full-history fetch is running. Lost permissions end the consent and return ErrConsentLost.
+// catches the projection up. It does nothing and returns nil when there is no active consent, a
+// full-history fetch is running, or another sync is already in progress. Lost permissions end the
+// consent and return ErrConsentLost.
 func (w *Worker) RunScheduled(ctx context.Context, kind string) error {
+	switch kind {
+	case KindHourly, KindNightly:
+	default:
+		return fmt.Errorf("monzo: unknown scheduled run kind %q", kind)
+	}
+	if !w.syncing.CompareAndSwap(false, true) {
+		w.log.InfoContext(ctx, "monzo scheduled sync skipped: run already in progress", semconv.LogKind, kind)
+		return nil
+	}
+	defer w.syncing.Store(false)
+	return w.runScheduled(ctx, kind)
+}
+
+// SyncNow starts an on-demand hourly sync in the background and returns true when one was
+// started. It returns false without starting a run if a full-history fetch or another sync
+// (scheduled or on-demand) is already in progress, or if the worker is closing. The background run
+// links to the span ctx carries (the status page POST).
+func (w *Worker) SyncNow(ctx context.Context) bool {
+	if w.backfilling.Load() > 0 {
+		w.log.InfoContext(ctx, "monzo on-demand sync skipped: full-history fetch running", semconv.LogKind, KindHourly)
+		return false
+	}
+	if !w.syncing.CompareAndSwap(false, true) {
+		w.log.InfoContext(ctx, "monzo on-demand sync skipped: run already in progress", semconv.LogKind, KindHourly)
+		return false
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		w.syncing.Store(false)
+		return false
+	}
+	w.bg.Add(1)
+	w.mu.Unlock()
+	link := trace.LinkFromContext(ctx)
+	go func() {
+		defer w.bg.Done()
+		defer w.syncing.Store(false)
+		sctx, cancel := context.WithTimeout(telemetry.WithLink(w.bgCtx, link), DefaultSyncTimeout)
+		defer cancel()
+		if err := w.runScheduled(sctx, KindHourly); err != nil && w.bgCtx.Err() == nil {
+			w.log.ErrorContext(sctx, "monzo on-demand sync failed", semconv.LogErrorCategory, category(err))
+		}
+	}()
+	return true
+}
+
+func (w *Worker) runScheduled(ctx context.Context, kind string) error {
 	var period time.Duration
 	switch kind {
 	case KindHourly:

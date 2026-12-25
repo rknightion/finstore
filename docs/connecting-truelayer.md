@@ -107,6 +107,13 @@ a connect day uses three. A `raw.api_response` row with status 0 and no body rec
 no whole response (a transport failure): it may still have reached the bank, so it counts toward the
 daily limit.
 
+When a connection's consent is active, its section on the status page also offers a "Sync now"
+button. Pressing it starts a background sync at once and redirects back to the status page, or
+does nothing if a sync for that connection is already running. Each on-demand sync makes the same
+calls as a scheduled sync and shares the same four-calls-a-day limit for each endpoint and account:
+on a day that already had a connect and both scheduled syncs, "Sync now" spends the fourth call,
+and a fifth ends `partial` with `rate_limited` while leaving the consent active.
+
 ## Catching up after a restart
 
 A slot that passes while the service is down is not run late by
