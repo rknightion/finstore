@@ -9,6 +9,7 @@
 <style>{{.CSS}}</style>
 </head>
 <body>
+<main>
 <h1>finstore</h1>
 <p class="note">Status at {{.Generated}} ({{.Zone}}). This page shows states, dates and counts only.</p>
 
@@ -31,6 +32,7 @@
 
 <h2>Accounts</h2>
 {{if .Accounts}}
+<div class="table-wrap" role="region" aria-label="Accounts" tabindex="0">
 <table>
 <thead>
 <tr><th>Account</th><th>Feed</th><th>Earliest</th><th>Latest</th><th>Transactions</th><th>Check</th><th>Checked through</th><th>Last import</th><th>Gaps</th></tr>
@@ -45,8 +47,10 @@
 {{end}}
 </tbody>
 </table>
+</div>
 {{else}}
 <p>No accounts yet.</p>
 {{end}}
+</main>
 </body>
 </html>

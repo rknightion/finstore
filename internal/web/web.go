@@ -125,13 +125,17 @@ var continueTmpl = template.Must(template.New("continue").Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta http-equiv="refresh" content="0; url={{.URL}}">
 <title>finstore</title>
 <style>{{.CSS}}</style>
 </head>
 <body>
+<main>
+<h1>finstore</h1>
 <p>Taking you to your bank to approve the connection. If nothing happens, <a id="continue" href="{{.URL}}">continue to your bank</a>.</p>
+</main>
 </body>
 </html>
 `))
@@ -146,9 +150,11 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 <style>{{.CSS}}</style>
 </head>
 <body>
+<main>
 <h1>finstore</h1>
 <p>{{.Message}}</p>
 <p><a href="/">Back to the status page</a></p>
+</main>
 </body>
 </html>
 `))
