@@ -12,7 +12,7 @@ golangci_lint_version := "v2.16.0"
 govulncheck_version := "v1.11.0"
 golangci_lint_dir := tools_dir + "/golangci-lint-" + golangci_lint_version
 # renovate: datasource=go depName=github.com/k1LoW/tbls
-tbls_version := "v1.97.0"
+tbls_version := "v1.98.0"
 tbls_dir := tools_dir + "/tbls-" + tbls_version
 # renovate: datasource=go depName=github.com/go-gremlins/gremlins
 gremlins_version := "v0.10.2"
