@@ -83,8 +83,10 @@ type Worker struct {
 	// backfilling counts full-history fetches in flight; a scheduled or on-demand sync never starts
 	// while it is above zero.
 	backfilling atomic.Int32
-	// syncing serialises scheduled and on-demand syncs so at most one runs at a time.
-	syncing atomic.Bool
+	// syncSem (1-buffered) serialises scheduled and on-demand syncs so at most one runs at a time;
+	// hourly and on-demand syncs skip when it is held, while nightly syncs wait so the 89-day
+	// window is never dropped by an overlapping 7-day run.
+	syncSem chan struct{}
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -143,7 +145,7 @@ func New(opts Options, st *store.Store, proj Projector, m *telemetry.Metrics, lo
 	if err != nil {
 		return nil, err
 	}
-	w := &Worker{opts: opts, st: st, proj: proj, metrics: m, log: log}
+	w := &Worker{opts: opts, st: st, proj: proj, metrics: m, log: log, syncSem: make(chan struct{}, 1)}
 	w.consents = consent.New(Source, opts.Now)
 	w.oauth = &oauthClient{bank: bank, clientID: opts.ClientID, clientSecret: opts.ClientSecret,
 		redirectURI: redirectURI(opts.PublicURL), metrics: m}
