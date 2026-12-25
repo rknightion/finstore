@@ -171,6 +171,17 @@ func TestImportNeedsAccountAndFormat(t *testing.T) {
 	if code != exitUsage || !strings.Contains(errOut, "--format") {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
+	// --dry-run is listed in help, accepted by flag parsing, and reaches the database check.
+	code, out, errOut := runWith(t, nil, "import", "--help")
+	if code != 0 || errOut != "" || !strings.Contains(out, "-dry-run") {
+		t.Fatalf("import --help: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	var outBuf, errBuf bytes.Buffer
+	code = run(context.Background(), []string{"import", "--account", "a", "--format", "manual-csv", "--dry-run"},
+		strings.NewReader("date,type,amount,balance_after,description\n"), &outBuf, &errBuf, func(string) string { return "" })
+	if code != 1 || !strings.Contains(errBuf.String(), "FINSTORE_DATABASE_URL") {
+		t.Fatalf("import --dry-run without database: code %d, stderr %q", code, errBuf.String())
+	}
 }
 
 // A setting that does not parse stops every command, with the variable's name and not its value.

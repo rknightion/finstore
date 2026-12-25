@@ -52,7 +52,7 @@ commands:
                               record an operator rule about a payee or a recurring series
   category name|clear         name a category, or clear its name
   txn class|clear             set the flow class of one transaction, or clear it
-  import                      import one statement or investment file from standard input
+  import [--dry-run]          import one statement or investment file from standard input
   load-capture                load API responses captured before the service existed
   coverage [--json]           print what is held for each account, and the gaps
   healthcheck                 exit 0 when the local server is healthy
@@ -270,6 +270,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		account := fs.String("account", "", "slug of the account the statement belongs to, or of the platform for an investment file")
 		format := fs.String("format", "", "the file's format: "+strings.Join(app.ImportFormats(), ", "))
 		name := fs.String("name", "", "the file's name, kept for reference")
+		dryRun := fs.Bool("dry-run", false, "check and preview the import without storing anything")
 		if code, ok := c.parseFlags(fs, rest); !ok {
 			return code
 		}
@@ -279,6 +280,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		env, ok := c.loadEnv()
 		if !ok {
 			return app.ExitError
+		}
+		if *dryRun {
+			return app.ImportDryRun(ctx, env, *account, *format, *name)
 		}
 		return app.Import(ctx, env, *account, *format, *name)
 	case "load-capture":

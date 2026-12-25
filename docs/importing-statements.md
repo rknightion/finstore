@@ -30,11 +30,22 @@ docker exec -i finstore finstore import --account bank-joint --format halifax-pd
 | Exit code | Meaning |
 |---|---|
 | 0 | Imported, or "already imported" when this exact file was imported into this account before |
-| 2 | Rejected, with the reason. The file is kept in `raw.import_file`; no rows were stored. Giving a rejected file again is rejected again |
+| 2 | Rejected, with the reason. On a live import the file is kept in `raw.import_file` and no rows were stored, and giving a rejected file again is rejected again. With `--dry-run`, nothing is stored |
 | 3 | The account is unknown, or is fed by an API |
 
 Every command exits 1 for any other failure, such as a database it cannot reach, and 64 for a
 command line it cannot understand.
+
+Add `--dry-run` to check a file and preview the transaction or row counts without storing anything
+in `raw.import_file`, `sync.run` or `core`:
+
+```sh
+docker exec -i finstore finstore import --account bank-joint --format halifax-pdf --dry-run < statement.pdf
+```
+
+A dry run exits 0 with the preview counts on a valid file and exits 2 with the refusal reason on
+a failing file, leaving the database unchanged so a later live import of that file is still a
+first attempt.
 
 The first PDF statement imported into an account ties the account to that statement's sort code
 and account number, its bank reference. A later statement with different numbers is rejected, so a
