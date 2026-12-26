@@ -155,12 +155,18 @@ func (c openConfig) queryTracer() *otelpgx.Tracer {
 	)
 }
 
+// poolConfigError gives callers a fixed diagnostic while preserving the parse cause.
+type poolConfigError struct{ cause error }
+
+func (e *poolConfigError) Error() string { return "store: invalid database connection configuration" }
+func (e *poolConfigError) Unwrap() error { return e.cause }
+
 // Open connects a pool to url and checks it with a ping.
 func Open(ctx context.Context, url string, opts ...OpenOption) (*Store, error) {
 	oc := newOpenConfig(opts)
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("store: open pool: %w", err)
+		return nil, &poolConfigError{cause: err}
 	}
 	if oc.enabled() {
 		cfg.ConnConfig.Tracer = oc.queryTracer()

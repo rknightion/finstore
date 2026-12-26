@@ -245,6 +245,9 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 	tfake.AddCard(truelayer.ConnMonzo, truelayertest.Card{PartialNumber: "7654", DisplayName: "MADE UP E2E FLEX"})
 
 	cfg := tlEnv(t, super, msrv.URL, tsrv.URL)
+	// Percent-encoded delimiters in a path prefix are not a query or a fragment.
+	const publicPrefix = "https://finstore.example.test/finstore%3F%23"
+	cfg.PublicURL = publicPrefix + "/"
 	w := &tlWorld{
 		world: &world{
 			t: t, super: super, cfg: cfg, fake: mfake, stderr: &syncBuffer{},
@@ -374,8 +377,11 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 		t.Fatalf("refused connect posts started %d attempts", n)
 	}
 
-	// Monzo's own connect, unchanged: its accounts arrive with their bank references.
+	// Monzo's own connect uses the public path prefix, and its accounts arrive with their bank references.
 	monzoLink := w.connectLink("/connect/monzo")
+	if got := monzoLink.Query().Get("redirect_uri"); got != publicPrefix+"/callback/monzo" {
+		t.Fatalf("Monzo redirect_uri = %q, want %q", got, publicPrefix+"/callback/monzo")
+	}
 	mfake.RegisterCode("code_e2e_monzo")
 	if resp := w.get("/callback/monzo?code=code_e2e_monzo&state="+url.QueryEscape(monzoLink.Query().Get("state")), false); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("Monzo callback: %d: %s", resp.StatusCode, w.stderr.String())
@@ -387,9 +393,11 @@ func TestTrueLayerEndToEnd(t *testing.T) {
 
 	// Lloyds: connect redirects to TrueLayer's auth link for the bank.
 	link := w.connectLink("/connect/truelayer/ob-lloyds")
-	if link.Host != strings.TrimPrefix(tsrv.URL, "http://") || link.Query().Get("provider_id") != truelayer.ConnLloyds ||
-		link.Query().Get("redirect_uri") != tlPublicURL+"/callback/truelayer" {
+	if link.Host != strings.TrimPrefix(tsrv.URL, "http://") || link.Query().Get("provider_id") != truelayer.ConnLloyds {
 		t.Fatalf("Lloyds connect redirected to %s", link.Redacted())
+	}
+	if got := link.Query().Get("redirect_uri"); got != publicPrefix+"/callback/truelayer" {
+		t.Fatalf("TrueLayer redirect_uri = %q, want %q", got, publicPrefix+"/callback/truelayer")
 	}
 	code, state, err := tfake.Authorise(link.String())
 	if err != nil {

@@ -20,7 +20,7 @@ import (
 	"github.com/rknightion/finstore/internal/testpg"
 )
 
-func TestServeAloneRequiresAnAbsoluteHTTPPublicURL(t *testing.T) {
+func TestServeAloneValidatesThePublicURL(t *testing.T) {
 	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" {
 			http.NotFound(w, r)
@@ -29,12 +29,24 @@ func TestServeAloneRequiresAnAbsoluteHTTPPublicURL(t *testing.T) {
 		_, _ = io.WriteString(w, "ok\n")
 	}))
 	t.Cleanup(health.Close)
-	for _, publicURL := range []string{"finstore.example.test", "ftp://finstore.example.test", "https:///status"} {
-		t.Run(publicURL, func(t *testing.T) {
+	const base = "https://finstore.example.test/status"
+	const marker = "PUBLIC-URL-MARKER"
+	const absoluteError = "FINSTORE_PUBLIC_URL must be an absolute http or https URL"
+	const componentError = "FINSTORE_PUBLIC_URL must not contain a query or fragment"
+	for _, tc := range []struct{ name, publicURL, wantError string }{
+		{"relative", "finstore.example.test", absoluteError},
+		{"wrong scheme", "ftp://finstore.example.test", absoluteError},
+		{"missing host", "https:///status", absoluteError},
+		{"query", base + "?value=" + marker, componentError},
+		{"fragment", base + "#" + marker, componentError},
+		{"empty query", base + "?", componentError},
+		{"empty fragment", base + "#", componentError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{
 				config.EnvDatabaseURL:       "not-a-database-url",
 				config.EnvListenAddr:        health.Listener.Addr().String(),
-				config.EnvPublicURL:         publicURL,
+				config.EnvPublicURL:         tc.publicURL,
 				config.EnvAllowedEmails:     ownerEmail,
 				config.EnvMonzoClientID:     monzotest.DefaultClientID,
 				config.EnvMonzoClientSecret: monzotest.DefaultClientSecret,
@@ -48,14 +60,36 @@ func TestServeAloneRequiresAnAbsoluteHTTPPublicURL(t *testing.T) {
 			if code := app.Healthcheck(t.Context(), e); code != app.ExitOK {
 				t.Fatalf("healthcheck exit %d: %s", code, stderr.String())
 			}
-			if code := app.Serve(t.Context(), e, nil); code != app.ExitError ||
-				!strings.Contains(stderr.String(), "FINSTORE_PUBLIC_URL must be an absolute http or https URL") {
-				t.Errorf("serve exit %d with %q, want a public URL configuration error", code, stderr.String())
+			code := app.Serve(t.Context(), e, nil)
+			if strings.Contains(stderr.String(), tc.publicURL) || strings.Contains(stderr.String(), marker) {
+				t.Fatal("serve printed the invalid public URL or its contents")
 			}
-			if strings.Contains(stderr.String(), publicURL) {
-				t.Error("serve printed the invalid public URL")
+			if code != app.ExitError || !strings.Contains(stderr.String(), tc.wantError) {
+				t.Errorf("serve exit %d with %q, want a public URL configuration error: %s", code, stderr.String(), tc.wantError)
 			}
 		})
+	}
+}
+
+func TestServeReportsInvalidDatabaseConfiguration(t *testing.T) {
+	env := map[string]string{
+		config.EnvDatabaseURL:       "made-up-database-input",
+		config.EnvPublicURL:         "https://finstore.example.test",
+		config.EnvAllowedEmails:     ownerEmail,
+		config.EnvMonzoClientID:     monzotest.DefaultClientID,
+		config.EnvMonzoClientSecret: monzotest.DefaultClientSecret,
+		config.EnvOTelSDKDisabled:   "true",
+	}
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if code := app.Serve(t.Context(), app.Env{Cfg: cfg, Stderr: &stderr}, nil); code != app.ExitError {
+		t.Fatalf("serve exit %d, want %d", code, app.ExitError)
+	}
+	if stderr.String() != "finstore: store: invalid database connection configuration\n" {
+		t.Error("serve did not report the database configuration diagnostic")
 	}
 }
 
