@@ -256,6 +256,10 @@ func (c Config) Require(command string) error {
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 				return fmt.Errorf("%s must be an absolute http or https URL", EnvPublicURL)
 			}
+			// Even an empty query or fragment would put the appended callback outside the path.
+			if strings.ContainsAny(c.PublicURL, "?#") {
+				return fmt.Errorf("%s must not contain a query or fragment", EnvPublicURL)
+			}
 		}
 		return nil
 	case 1:
