@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -235,8 +236,8 @@ var requirements = map[string][]string{
 	"healthcheck":  {},
 }
 
-// Require returns an error naming every variable command needs and does not
-// have, in table order. It never includes a value.
+// Require checks the settings needed by command. It lists missing variables in table order
+// and validates the public URL for serve only. Errors never include a value.
 func (c Config) Require(command string) error {
 	names, ok := requirements[command]
 	if !ok {
@@ -250,6 +251,12 @@ func (c Config) Require(command string) error {
 	}
 	switch len(missing) {
 	case 0:
+		if command == "serve" {
+			u, err := url.Parse(c.PublicURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+				return fmt.Errorf("%s must be an absolute http or https URL", EnvPublicURL)
+			}
+		}
 		return nil
 	case 1:
 		return fmt.Errorf("%s is required by %s", missing[0], command)

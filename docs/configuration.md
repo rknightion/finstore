@@ -8,7 +8,7 @@ reader: operator
 
 This page lists every setting. finstore is configured by environment variables only: there is no configuration file. The deployment example in [`deploy/`](https://github.com/rknightion/finstore/tree/main/deploy) has an env file for each container.
 
-A variable that is set must be valid for every command except `help` and `version` (and `--help` or `-h`), so a bad value stops even a command that does not use it. A variable set to blank text counts as unset. A command that lacks a variable it needs stops at once and names the variable, never its value.
+Settings checked when configuration is loaded can stop even a command that does not use them. `help`, `version`, `--help` and `-h` do not load configuration. Other checks, such as the public URL check, apply only to the command that uses the setting. A variable set to blank text counts as unset. A command that lacks a variable it needs stops at once and names the variable, never its value.
 
 ## Required settings
 
@@ -32,7 +32,7 @@ Environment variables only.
 | `FINSTORE_APP_PASSWORD`, `FINSTORE_OWNER_PASSWORD` | `bootstrap` | none | Passwords `bootstrap` sets on the two login roles |
 | `FINSTORE_MCP_PASSWORD` | `bootstrap` | empty | Password `bootstrap` sets on the read-only `finstore_mcp` login. Empty leaves the role without a login (and takes one away if it had one). Letters and digits only, like the other passwords. No command requires it |
 | `FINSTORE_LISTEN_ADDR` | `serve`, `healthcheck` | `:8080` | Address the HTTP server binds. It is bound before anything else reaches a bank, so a start that cannot bind (the port is taken) exits at once with no bank call and no background work; requests that arrive while the service resumes wait until it is done |
-| `FINSTORE_PUBLIC_URL` | `serve` | none | Base URL users reach the service at |
+| `FINSTORE_PUBLIC_URL` | `serve` | none | Base URL users reach the service at. `serve` requires an absolute `http` or `https` URL with a host; other commands do not check it |
 | `FINSTORE_ALLOWED_EMAILS` | `serve` | none | Comma-separated addresses allowed to use the pages |
 | `FINSTORE_AUTH_HEADER` | `serve` | `X-Auth-Request-Email` | Header carrying the signed-in address (`Tailscale-User-Login` with the sidecar) |
 | `FINSTORE_MONZO_CLIENT_ID`, `FINSTORE_MONZO_CLIENT_SECRET` | `serve` | none | The OAuth client |
@@ -49,7 +49,7 @@ Environment variables only.
 | `FINSTORE_MCP_APP_CAP` | `serve` | empty | The Tailscale app capability a caller of `/mcp` must hold, such as `example.com/cap/finstore`. Empty turns `/mcp` off |
 | `FINSTORE_TIMEZONE` | all | `Europe/London` | Zone for a transaction's day and for the nightly time. Changing it after data is stored needs a `renormalise`, or days are mixed between the two zones |
 | `FINSTORE_DUMP_STATUS_FILE` | `serve` | empty | The dump script's status file; the dump metric is off when empty |
-| `FINSTORE_OTLP_ENDPOINT`, `FINSTORE_OTLP_INSTANCE_ID`, `FINSTORE_OTLP_TOKEN` | `serve` and every command except `bootstrap`, `healthcheck`, `version` and `help` | empty | OTLP over HTTP with basic auth, for traces (`/v1/traces`), metrics and logs; export is off when the endpoint is empty. A command whose OTLP settings are unusable runs without telemetry and says so on stderr |
+| `FINSTORE_OTLP_ENDPOINT`, `FINSTORE_OTLP_INSTANCE_ID`, `FINSTORE_OTLP_TOKEN` | `serve` and every command except `bootstrap`, `healthcheck`, `version` and `help` | empty | OTLP over HTTP with basic auth, for traces (`/v1/traces`), metrics and logs; export is off when the endpoint is empty. Setting only one of the instance ID and token prints a warning on stderr and leaves basic authentication off. A one-off command whose OTLP settings are unusable runs without telemetry and says so on stderr |
 | `FINSTORE_ENVIRONMENT` | `serve` and the same commands | `dev` | Value of `deployment.environment.name` |
 | `OTEL_SDK_DISABLED` | `serve` and the same commands | unset | `true` turns every telemetry provider into a no-op, whatever the OTLP settings say |
 | `OTEL_RESOURCE_ATTRIBUTES` | `serve` and the same commands | unset | Adds resource attributes. It cannot change `service.name`, `service.version`, `service.instance.id`, `deployment.environment.name` or `finstore.process.role`: finstore's own values win. `OTEL_SERVICE_NAME` is not read |

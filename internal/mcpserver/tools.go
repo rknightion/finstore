@@ -170,16 +170,17 @@ type Overview struct {
 
 // SearchInput is the input of search_transactions.
 type SearchInput struct {
-	Accounts      []string `json:"accounts,omitempty" jsonschema:"account slugs to search (letters, digits, hyphens, underscores and dots); all accounts when empty"`
-	From          string   `json:"from,omitempty" jsonschema:"first transaction date, YYYY-MM-DD"`
-	To            string   `json:"to,omitempty" jsonschema:"last transaction date, YYYY-MM-DD"`
-	Text          string   `json:"text,omitempty" jsonschema:"matched literally and case-insensitively against description, counterparty, merchant name and notes"`
-	Category      string   `json:"category,omitempty" jsonschema:"exact category"`
-	Direction     string   `json:"direction,omitempty" jsonschema:"in for money in, out for money out, empty for both"`
-	MinAmount     *int64   `json:"min_amount,omitempty" jsonschema:"smallest amount_minor, signed, as stored"`
-	MaxAmount     *int64   `json:"max_amount,omitempty" jsonschema:"largest amount_minor, signed, as stored"`
-	IncludeDetail bool     `json:"include_detail,omitempty" jsonschema:"include each transaction's full source record as detail; false by default"`
-	Limit         int      `json:"limit,omitempty" jsonschema:"most rows to return; 100 by default, 1000 at most"`
+	Accounts          []string `json:"accounts,omitempty" jsonschema:"account slugs to search (letters, digits, hyphens, underscores and dots); all accounts when empty"`
+	From              string   `json:"from,omitempty" jsonschema:"first transaction date, YYYY-MM-DD"`
+	To                string   `json:"to,omitempty" jsonschema:"last transaction date, YYYY-MM-DD"`
+	Text              string   `json:"text,omitempty" jsonschema:"matched literally and case-insensitively against description, counterparty, merchant name and notes"`
+	Category          string   `json:"category,omitempty" jsonschema:"exact transaction category (ignores payee settings)"`
+	EffectiveCategory string   `json:"effective_category,omitempty" jsonschema:"exact payee category if set or the transaction category otherwise (always the transaction category for declines); (none) for uncategorised"`
+	Direction         string   `json:"direction,omitempty" jsonschema:"in for money in, out for money out, empty for both"`
+	MinAmount         *int64   `json:"min_amount,omitempty" jsonschema:"smallest amount_minor, signed, as stored"`
+	MaxAmount         *int64   `json:"max_amount,omitempty" jsonschema:"largest amount_minor, signed, as stored"`
+	IncludeDetail     bool     `json:"include_detail,omitempty" jsonschema:"include each transaction's full source record as detail; false by default"`
+	Limit             int      `json:"limit,omitempty" jsonschema:"most rows to return; 100 by default, 1000 at most"`
 }
 
 // Transaction is one row of agent.transactions as search_transactions returns it.
@@ -468,8 +469,8 @@ func (s *server) overview(ctx context.Context, _ OverviewInput, c *call) (Overvi
 
 func (s *server) search(ctx context.Context, in SearchInput, c *call) (SearchOutput, error) {
 	p := SearchParams{
-		Accounts: in.Accounts, Text: in.Text, Category: in.Category, Direction: in.Direction,
-		MinAmount: in.MinAmount, MaxAmount: in.MaxAmount, IncludeDetail: in.IncludeDetail,
+		Accounts: in.Accounts, Text: in.Text, Category: in.Category, EffectiveCategory: in.EffectiveCategory,
+		Direction: in.Direction, MinAmount: in.MinAmount, MaxAmount: in.MaxAmount, IncludeDetail: in.IncludeDetail,
 	}
 	var err error
 	if err = checkAccounts(in.Accounts); err != nil {

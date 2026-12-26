@@ -566,26 +566,28 @@ const (
 	GroupPayee        = "payee"
 )
 
-// NoneKey is the key of a SpendingSummary group whose grouping column is NULL.
+// NoneKey represents a missing grouping value in SpendingSummary or effective category in SearchTransactions.
 const NoneKey = "(none)"
 
 // SearchParams are the filters of SearchTransactions. Every field is optional. From and To are
 // inclusive YYYY-MM-DD dates on txn_date. Text matches case-insensitively, as a substring, against
 // description, counterparty, merchant_name and notes; its % and _ match themselves. Direction is
 // "in" (amount_minor above zero), "out" (below zero) or empty for both. MinAmount and MaxAmount are
-// signed minor units as stored, inclusive. Limit is 0 for CuratedDefaultLimit, else 1 to
-// CuratedMaxLimit.
+// signed minor units as stored, inclusive. EffectiveCategory matches the category in cash_flows
+// (the transaction's own for declined rows), or NoneKey for a missing category. Limit is 0 for
+// CuratedDefaultLimit, else 1 to CuratedMaxLimit.
 type SearchParams struct {
-	Accounts      []string `json:"accounts,omitempty"`
-	From          string   `json:"from,omitempty"`
-	To            string   `json:"to,omitempty"`
-	Text          string   `json:"text,omitempty"`
-	Category      string   `json:"category,omitempty"`
-	Direction     string   `json:"direction,omitempty"`
-	MinAmount     *int64   `json:"min_amount,omitempty"`
-	MaxAmount     *int64   `json:"max_amount,omitempty"`
-	IncludeDetail bool     `json:"include_detail,omitempty"`
-	Limit         int      `json:"limit,omitempty"`
+	Accounts          []string `json:"accounts,omitempty"`
+	From              string   `json:"from,omitempty"`
+	To                string   `json:"to,omitempty"`
+	Text              string   `json:"text,omitempty"`
+	Category          string   `json:"category,omitempty"`
+	EffectiveCategory string   `json:"effective_category,omitempty"`
+	Direction         string   `json:"direction,omitempty"`
+	MinAmount         *int64   `json:"min_amount,omitempty"`
+	MaxAmount         *int64   `json:"max_amount,omitempty"`
+	IncludeDetail     bool     `json:"include_detail,omitempty"`
+	Limit             int      `json:"limit,omitempty"`
 }
 
 // TransactionRow is a transaction as SearchTransactions returns it, from agent.transactions.
@@ -730,23 +732,36 @@ func (r *Reader) SearchTransactions(ctx context.Context, p SearchParams) ([]Tran
 	if p.Direction != "" {
 		direction = &p.Direction
 	}
-	rows, truncated, err := read(ctx, r, `
-		SELECT id::text, account_slug, to_char(txn_date, 'YYYY-MM-DD'), created_at, amount_minor, currency,
-		       status, description, counterparty, merchant_name, category, notes, pot_slug,
-		       CASE WHEN $9::boolean THEN detail END
-		FROM agent.transactions
-		WHERE ($1::text[] IS NULL OR account_slug = ANY($1))
-		  AND ($2::date IS NULL OR txn_date >= $2)
-		  AND ($3::date IS NULL OR txn_date <= $3)
-		  AND ($4::text IS NULL OR description ILIKE $4 ESCAPE '\' OR counterparty ILIKE $4 ESCAPE '\'
-		       OR merchant_name ILIKE $4 ESCAPE '\' OR notes ILIKE $4 ESCAPE '\')
-		  AND ($5::text IS NULL OR category = $5)
-		  AND ($6::text IS NULL OR ($6 = 'in' AND amount_minor > 0) OR ($6 = 'out' AND amount_minor < 0))
-		  AND ($7::bigint IS NULL OR amount_minor >= $7)
-		  AND ($8::bigint IS NULL OR amount_minor <= $8)
-		ORDER BY txn_date DESC, created_at DESC NULLS LAST, id`,
-		[]any{accounts, from, to, pattern, category, direction, p.MinAmount, p.MaxAmount, p.IncludeDetail},
-		limits, nil, nil,
+	query := `
+		SELECT t.id::text, t.account_slug, to_char(t.txn_date, 'YYYY-MM-DD'), t.created_at, t.amount_minor, t.currency,
+		       t.status, t.description, t.counterparty, t.merchant_name, t.category, t.notes, t.pot_slug,
+		       CASE WHEN $9::boolean THEN t.detail END
+		FROM agent.transactions t`
+	if p.EffectiveCategory != "" {
+		// The view classifies the whole ledger and does not include declines. Join only when asked.
+		query += ` LEFT JOIN agent.cash_flows c ON c.id = t.id`
+	}
+	query += `
+		WHERE ($1::text[] IS NULL OR t.account_slug = ANY($1))
+		  AND ($2::date IS NULL OR t.txn_date >= $2)
+		  AND ($3::date IS NULL OR t.txn_date <= $3)
+		  AND ($4::text IS NULL OR t.description ILIKE $4 ESCAPE '\' OR t.counterparty ILIKE $4 ESCAPE '\'
+		       OR t.merchant_name ILIKE $4 ESCAPE '\' OR t.notes ILIKE $4 ESCAPE '\')
+		  AND ($5::text IS NULL OR t.category = $5)
+		  AND ($6::text IS NULL OR ($6 = 'in' AND t.amount_minor > 0) OR ($6 = 'out' AND t.amount_minor < 0))
+		  AND ($7::bigint IS NULL OR t.amount_minor >= $7)
+		  AND ($8::bigint IS NULL OR t.amount_minor <= $8)`
+	args := []any{accounts, from, to, pattern, category, direction, p.MinAmount, p.MaxAmount, p.IncludeDetail}
+	switch p.EffectiveCategory {
+	case "":
+	case NoneKey:
+		query += ` AND coalesce(c.category, t.category) IS NULL`
+	default:
+		query += ` AND coalesce(c.category, t.category) = $10`
+		args = append(args, p.EffectiveCategory)
+	}
+	query += ` ORDER BY t.txn_date DESC, t.created_at DESC NULLS LAST, t.id`
+	rows, truncated, err := read(ctx, r, query, args, limits, nil, nil,
 		func(rows pgx.Rows, _ *pgtype.Map) (TransactionRow, error) {
 			var t TransactionRow
 			var detail []byte

@@ -73,8 +73,8 @@ type Source struct {
 	// after. Either may be empty.
 	ConnectNotice, ReconnectNotice string
 	Connector                      Connector
-	// Sync starts an on-demand sync in the background and returns at once.
-	Sync func(ctx context.Context)
+	// Sync tries to start an on-demand sync in the background and reports whether it started.
+	Sync func(ctx context.Context) bool
 	// IsRefusal reports whether an error from Connector.HandleCallback means the state value was
 	// unknown, expired or already used.
 	IsRefusal func(error) bool
@@ -316,6 +316,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
+const (
+	syncStarted = "started"
+	syncRunning = "running"
+)
+
 // sync starts an on-demand sync for src in the background and redirects to the status page. It
 // accepts only a same-origin form post, so another site cannot trigger a sync from the signed-in
 // user's browser.
@@ -326,8 +331,11 @@ func (s *Server) sync(src Source) http.Handler {
 			s.renderError(w, http.StatusBadRequest, "This request must come from the status page.")
 			return
 		}
-		src.Sync(r.Context())
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		result := syncRunning
+		if src.Sync(r.Context()) {
+			result = syncStarted
+		}
+		http.Redirect(w, r, "/?sync="+result, http.StatusSeeOther)
 	})
 }
 
@@ -543,12 +551,13 @@ type pageAccount struct {
 }
 
 type page struct {
-	CSS       template.CSS
-	Generated string
-	Zone      string
-	Refresh   bool
-	Sources   []pageSource
-	Accounts  []pageAccount
+	CSS        template.CSS
+	Generated  string
+	Zone       string
+	Refresh    bool
+	SyncNotice string
+	Sources    []pageSource
+	Accounts   []pageAccount
 }
 
 const (
@@ -594,6 +603,12 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		CSS:       template.CSS(statusCSS), // #nosec G203 -- an embedded file, not input
 		Generated: s.opts.Now().In(s.opts.Location).Format(timeLayout),
 		Zone:      s.opts.Location.String(),
+	}
+	switch r.URL.Query().Get("sync") {
+	case syncStarted:
+		p.SyncNotice = "Sync started"
+	case syncRunning:
+		p.SyncNotice = "A sync is already running"
 	}
 	imports := map[string]*time.Time{}
 	rows := map[string]store.SyncStatusRow{}

@@ -199,6 +199,26 @@ func TestSyncNowEndToEndAndConcurrency(t *testing.T) {
 		t.Fatalf("disconnected TrueLayer Monzo shows Sync now:\n%s", page)
 	}
 
+	const started, running = "Sync started", "A sync is already running"
+	checkNotice := func(path string, resp *http.Response, want, unwanted string) {
+		t.Helper()
+		location := resp.Header.Get("Location")
+		u, err := url.Parse(location)
+		if resp.StatusCode != http.StatusSeeOther || err != nil || u.Path != "/" || u.Host != "" || u.Scheme != "" {
+			t.Fatalf("POST %s: %d to %q, want 303 to the local status page", path, resp.StatusCode, location)
+		}
+		landing := w.get(location, true)
+		if page := body(t, landing); landing.StatusCode != http.StatusOK || !strings.Contains(page, want) || strings.Contains(page, unwanted) {
+			t.Errorf("POST %s then GET: %d, want 200 showing %q only", path, landing.StatusCode, want)
+		}
+	}
+	const unknownSync = "unrecognised-sync-outcome"
+	unknownLanding := w.get("/?sync="+unknownSync, true)
+	if page := body(t, unknownLanding); unknownLanding.StatusCode != http.StatusOK || strings.Contains(page, started) ||
+		strings.Contains(page, running) || strings.Contains(page, unknownSync) {
+		t.Errorf("GET with an unknown sync marker: %d, want 200 with no notice", unknownLanding.StatusCode)
+	}
+
 	// AC3: disallowed user gets 404 and cross-site POST gets 400, with zero bank calls.
 	mBefore := len(mfake.Requests())
 	tBefore := len(tfake.Requests())
@@ -227,11 +247,8 @@ func TestSyncNowEndToEndAndConcurrency(t *testing.T) {
 	})
 	monzoRunsBefore := w.queryInt(`SELECT count(*) FROM sync.run WHERE source = 'monzo'`)
 	hit, release := mgate.arm("/accounts")
-	resp := w.send(http.MethodPost, "/sync/monzo", ownerEmail, "same-origin")
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
-		release()
-		t.Fatalf("POST /sync/monzo: %d to %q, want 303 to /", resp.StatusCode, resp.Header.Get("Location"))
-	}
+	const monzoSyncPath = "/sync/monzo"
+	checkNotice(monzoSyncPath, w.send(http.MethodPost, monzoSyncPath, ownerEmail, "same-origin"), started, running)
 	select {
 	case <-hit:
 	case <-time.After(10 * time.Second):
@@ -242,10 +259,7 @@ func TestSyncNowEndToEndAndConcurrency(t *testing.T) {
 	// Second on-demand POST and scheduled run while Monzo sync is in progress start no second run,
 	// while a different source (Lloyds) can still be triggered and completes after Monzo releases the lock.
 	lloydsCrossBefore := w.queryInt(`SELECT count(*) FROM sync.run WHERE source = $1`, srcLloyds)
-	if r2 := w.send(http.MethodPost, "/sync/monzo", ownerEmail, "same-origin"); r2.StatusCode != http.StatusSeeOther {
-		release()
-		t.Fatalf("second POST /sync/monzo: %d, want 303", r2.StatusCode)
-	}
+	checkNotice(monzoSyncPath, w.send(http.MethodPost, monzoSyncPath, ownerEmail, "same-origin"), running, started)
 	if err := w.world.worker.RunScheduled(context.Background(), monzo.KindHourly); err != nil {
 		release()
 		t.Fatalf("concurrent Monzo RunScheduled: %v", err)
@@ -299,11 +313,8 @@ func TestSyncNowEndToEndAndConcurrency(t *testing.T) {
 	})
 	lloydsRunsBefore := w.queryInt(`SELECT count(*) FROM sync.run WHERE source = $1`, srcLloyds)
 	hit, release = tgate.arm("/data/v1/accounts")
-	resp = w.send(http.MethodPost, "/sync/truelayer/ob-lloyds", ownerEmail, "same-origin")
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
-		release()
-		t.Fatalf("POST /sync/truelayer/ob-lloyds: %d to %q, want 303 to /", resp.StatusCode, resp.Header.Get("Location"))
-	}
+	const lloydsSyncPath = "/sync/truelayer/ob-lloyds"
+	checkNotice(lloydsSyncPath, w.send(http.MethodPost, lloydsSyncPath, ownerEmail, "same-origin"), started, running)
 	select {
 	case <-hit:
 	case <-time.After(10 * time.Second):
@@ -311,10 +322,7 @@ func TestSyncNowEndToEndAndConcurrency(t *testing.T) {
 		t.Fatal("background Lloyds sync did not reach /data/v1/accounts")
 	}
 
-	if r2 := w.send(http.MethodPost, "/sync/truelayer/ob-lloyds", ownerEmail, "same-origin"); r2.StatusCode != http.StatusSeeOther {
-		release()
-		t.Fatalf("second POST /sync/truelayer/ob-lloyds: %d, want 303", r2.StatusCode)
-	}
+	checkNotice(lloydsSyncPath, w.send(http.MethodPost, lloydsSyncPath, ownerEmail, "same-origin"), running, started)
 	if err := w.worker(srcLloyds).RunScheduled(context.Background()); err != nil {
 		release()
 		t.Fatalf("concurrent Lloyds RunScheduled: %v", err)

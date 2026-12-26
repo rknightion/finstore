@@ -75,15 +75,16 @@ type Result struct {
 // slice means no filter. From and To are dates (the time of day is zero) and the range is
 // inclusive at both ends; Direction is "in", "out" or "".
 type SearchParams struct {
-	Accounts      []string
-	From, To      *time.Time
-	Text          string
-	Category      string
-	Direction     string
-	MinAmount     *int64
-	MaxAmount     *int64
-	IncludeDetail bool
-	Limits        Limits
+	Accounts          []string
+	From, To          *time.Time
+	Text              string
+	Category          string
+	EffectiveCategory string
+	Direction         string
+	MinAmount         *int64
+	MaxAmount         *int64
+	IncludeDetail     bool
+	Limits            Limits
 }
 
 // SummaryParams are the arguments of SpendingSummary. GroupBy is month, category, merchant,

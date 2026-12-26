@@ -286,8 +286,8 @@ func TestTrueLayerSyncRoutesAndActiveOnlyButtons(t *testing.T) {
 			t.Fatalf("%s triggered sync on refused request", path)
 		}
 		rec := do(ts.h, http.MethodPost, path, signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
-			t.Fatalf("%s: %d to %q, want 303 to /", path, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/?sync=started" {
+			t.Fatalf("%s: %d to %q, want 303 to /?sync=started", path, rec.Code, rec.Header().Get("Location"))
 		}
 		if *count != 1 {
 			t.Fatalf("%s syncCalls = %d, want 1", path, *count)

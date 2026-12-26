@@ -171,7 +171,7 @@ type cliTelemetry struct {
 // the command's telemetry: Setup under a per-invocation identity, a root span named
 // "finstore <command>" that ends with the exit code, a logger whose records reach OTLP with the
 // span's trace id, and a flush within cliShutdownTimeout. Telemetry never decides the outcome:
-// settings that cannot export leave the command running with no telemetry, and one line on
+// settings that cannot export leave the command running with no telemetry and a message on
 // stderr that does not repeat the setting.
 //
 // Bootstrap, healthcheck, version and help never come through here. Bootstrap executes CREATE
@@ -183,6 +183,7 @@ func (e Env) withTelemetry(ctx context.Context, command string, fn func(ctx cont
 		_, _ = fmt.Fprintln(e.Stderr, "finstore: telemetry disabled: the OTLP settings are not usable")
 		off := e.Cfg
 		off.OTLPEndpoint = ""
+		off.OTLPInstanceID, off.OTLPToken = "", "" // The first setup already checked the pair.
 		if providers, err = telemetry.Setup(ctx, off, id); err != nil {
 			return e.fail(err)
 		}
