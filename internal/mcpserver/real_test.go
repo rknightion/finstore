@@ -52,7 +52,7 @@ func newRealClusterAt(t *testing.T, rev int) realCluster {
 		{SourceKey: "t2", AmountMinor: -1250, Currency: "GBP", TxnDate: day(2), Status: "settled", Description: "Groceries", MerchantName: str("Shop"), Category: str("groceries")},
 		{SourceKey: "t3", AmountMinor: 100000, Currency: "GBP", TxnDate: day(3), Status: "settled", Description: "Pay", Counterparty: str("Employer")},
 		{SourceKey: "t4", AmountMinor: 2000, Currency: "EUR", TxnDate: day(4), Status: "settled", Description: "Refund", MerchantName: str("Beans")},
-		{SourceKey: "t5", AmountMinor: -999, Currency: "GBP", TxnDate: day(5), Status: "declined", Description: "Declined", MerchantName: str("Shop")},
+		{SourceKey: "t5", AmountMinor: -999, Currency: "GBP", TxnDate: day(5), Status: "declined", Description: "Declined", MerchantName: str("Shop"), Category: str("groceries")},
 	}
 	err = app.WithWriterLock(ctx, store.HolderTest, func(ctx context.Context, tx pgx.Tx) error {
 		core, err := store.NewCore(tx, store.SchemaCore)
@@ -303,6 +303,44 @@ func TestRealReaderAnswersEveryTool(t *testing.T) {
 		if !strings.Contains(k, "/ok/") {
 			t.Errorf("series %s", k)
 		}
+	}
+}
+
+func TestRealReaderSearchEffectiveCategory(t *testing.T) {
+	c := newRealCluster(t)
+	ctx := context.Background()
+	owner, err := pgx.Connect(ctx, testpg.UserURL(t, c.super, store.RoleOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Close(ctx) })
+	if _, err := owner.Exec(ctx, `INSERT INTO core.payee_setting (payee_key, category, entry_seq, entered_at)
+		VALUES ('n:groceries', 'household', 1, now())`); err != nil {
+		t.Fatal(err)
+	}
+	r := newRealRig(t, c)
+	search := func(filter, value string) []Transaction {
+		t.Helper()
+		res := r.call(semconv.MCPToolSearchTransactions, map[string]any{filter: value})
+		if res.IsError {
+			t.Fatalf("search rejected %s: %s", filter, resultText(res))
+		}
+		var out SearchOutput
+		decode(t, res, &out)
+		return out.Transactions
+	}
+	if got := search("category", "household"); len(got) != 0 {
+		t.Errorf("transaction category matched a payee setting: %+v", got)
+	}
+	if got := search("effective_category", "household"); len(got) != 1 || got[0].Description != "Groceries" ||
+		got[0].Category == nil || *got[0].Category != "groceries" {
+		t.Errorf("payee category search = %+v, want Groceries with its own category unchanged", got)
+	}
+	if got := search("effective_category", "(none)"); len(got) != 2 || got[0].Description != "Refund" || got[1].Description != "Pay" {
+		t.Errorf("uncategorised search = %+v, want Refund and Pay", got)
+	}
+	if got := search("effective_category", "groceries"); len(got) != 1 || got[0].Status != "declined" {
+		t.Errorf("declined category search = %+v, want the declined transaction only", got)
 	}
 }
 
