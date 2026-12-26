@@ -427,7 +427,8 @@ type investmentOutcome struct {
 	checks  []store.HoldingCheck
 }
 
-// apply writes the outcome to rec.
+// apply writes the outcome to rec. A closing_cash difference equal to the one the operator accepted
+// is a pass that keeps the difference.
 //
 //	Outcome                last_check_at  ok     diff  last_pass_at  reconciled_through  breaks
 //	Pass                   at             true   0     at            through             0
@@ -441,8 +442,11 @@ func (o investmentOutcome) apply(rec *store.Reconciliation, at time.Time) {
 		return
 	}
 	ok, diff := o.pass, o.diff
+	if rec.Method == methodClosingCash && rec.AcceptedDiffMinor != nil && *rec.AcceptedDiffMinor == diff {
+		ok = true
+	}
 	rec.LastCheckAt, rec.LastCheckOK, rec.LastDiffMinor = &at, &ok, &diff
-	if o.pass {
+	if ok {
 		through := o.through
 		rec.LastPassAt, rec.ReconciledThrough, rec.BreakCount = &at, &through, 0
 		return
