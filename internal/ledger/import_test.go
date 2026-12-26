@@ -332,3 +332,245 @@ func TestRowDatedStatementsWithJoiningBalancesAndADateGapRecordNoGap(t *testing.
 		t.Fatalf("gaps %+v", g)
 	}
 }
+
+type importDoc struct {
+	format string
+	body   []byte
+}
+
+func assertReconOrderEqual(t *testing.T, a, b store.Reconciliation) {
+	t.Helper()
+	if a.BreakCount != b.BreakCount {
+		t.Fatalf("break_count differs by import order: %d vs %d", a.BreakCount, b.BreakCount)
+	}
+	if (a.LastCheckOK == nil) != (b.LastCheckOK == nil) || (a.LastCheckOK != nil && *a.LastCheckOK != *b.LastCheckOK) {
+		t.Fatalf("last_check_ok differs by import order: %v vs %v", a.LastCheckOK, b.LastCheckOK)
+	}
+	if (a.LastDiffMinor == nil) != (b.LastDiffMinor == nil) || (a.LastDiffMinor != nil && *a.LastDiffMinor != *b.LastDiffMinor) {
+		t.Fatalf("last_diff_minor differs by import order: %v vs %v", a.LastDiffMinor, b.LastDiffMinor)
+	}
+	if (a.FailedOn == nil) != (b.FailedOn == nil) || (a.FailedOn != nil && !sameDay(a.FailedOn, *b.FailedOn)) {
+		t.Fatalf("failed_on differs by import order: %v vs %v", a.FailedOn, b.FailedOn)
+	}
+	if (a.ReconciledThrough == nil) != (b.ReconciledThrough == nil) || (a.ReconciledThrough != nil && !sameDay(a.ReconciledThrough, *b.ReconciledThrough)) {
+		t.Fatalf("reconciled_through differs by import order: %v vs %v", a.ReconciledThrough, b.ReconciledThrough)
+	}
+}
+
+// Two formats overlapping on the same days keep format-scoped sources and therefore store duplicate
+// entries; reconciliation must fail visibly in both import orders instead of reporting reconciled.
+func TestOverlappingCrossFormatStatementsFailReconciliationInEitherOrder(t *testing.T) {
+	t.Parallel()
+	janPDF := halifaxPDF(time.January, 40000, halifaxRows(time.January), "11-22-33", "12345678")
+	partialCSV := csvFile(52000,
+		csvRow{"2030-01-20", "DEB", -2000, "MADE UP SHOP"},
+		csvRow{"2030-02-05", "DEB", -1000, "MADE UP COFFEE"},
+	)
+	containedCSV := csvFile(40000,
+		csvRow{"2030-01-03", "FPI", 12000, "MADE UP PAYROLL"},
+		csvRow{"2030-01-20", "DEB", -2000, "MADE UP SHOP"},
+	)
+	sameDayFlatPDF := halifaxPDF(time.January, 50000, []importertest.Row{
+		{Date: "05 Jan 30", Desc: "MADE UP REFUND", Type: "FPI", In: 3000},
+		{Date: "05 Jan 30", Desc: "MADE UP SHOP", Type: "DEB", Out: 3000},
+	}, "11-22-33", "12345678")
+	sameDayFlatCSV := csvFile(50000,
+		csvRow{"2030-01-05", "FPI", 3000, "MADE UP REFUND"},
+		csvRow{"2030-01-05", "DEB", -3000, "MADE UP SHOP"},
+	)
+
+	cases := []struct {
+		name        string
+		first       importDoc
+		second      importDoc
+		wantBreaks  int
+		wantFailed  time.Time
+		wantThrough time.Time
+		wantDiff    int64
+	}{
+		{
+			name:        "partial overlap",
+			first:       importDoc{"halifax-pdf", janPDF},
+			second:      importDoc{"manual-csv", partialCSV},
+			wantBreaks:  1,
+			wantFailed:  date("2030-01-20"),
+			wantThrough: date("2030-01-19"),
+			wantDiff:    2000,
+		},
+		{
+			name:        "contained overlap",
+			first:       importDoc{"halifax-pdf", janPDF},
+			second:      importDoc{"manual-csv", containedCSV},
+			wantBreaks:  2,
+			wantFailed:  date("2030-01-03"),
+			wantThrough: date("2030-01-02"),
+			wantDiff:    -12000,
+		},
+		{
+			name:        "same-day zero-sum overlap",
+			first:       importDoc{"halifax-pdf", sameDayFlatPDF},
+			second:      importDoc{"manual-csv", sameDayFlatCSV},
+			wantBreaks:  1,
+			wantFailed:  date("2030-01-05"),
+			wantThrough: date("2030-01-04"),
+			wantDiff:    0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runOrder := func(t *testing.T, docs []importDoc) store.Reconciliation {
+				t.Helper()
+				e := newEnv(t)
+				e.addFileAccount("bank-current")
+				for _, d := range docs {
+					e.importFile("bank-current", d.format, d.body)
+					if st := e.catchUp(); st.FilesRejected != 0 {
+						t.Fatalf("unexpected rejection: %+v", st)
+					}
+				}
+				if s := e.coverageState("bank-current"); s != "mismatch" {
+					t.Fatalf("coverage state %q, want \"mismatch\"", s)
+				}
+				accID := wantAccountID(ledger.SourceManual, "bank-current")
+				r := e.recon(accID)
+				if r.LastCheckOK == nil || *r.LastCheckOK || r.BreakCount != tc.wantBreaks ||
+					!sameDay(r.FailedOn, tc.wantFailed) || !sameDay(r.ReconciledThrough, tc.wantThrough) ||
+					r.LastDiffMinor == nil || *r.LastDiffMinor != tc.wantDiff {
+					t.Fatalf("reconciliation %+v, want ok=false breaks=%d failed_on=%s through=%s diff=%d",
+						r, tc.wantBreaks, tc.wantFailed.Format(time.DateOnly), tc.wantThrough.Format(time.DateOnly), tc.wantDiff)
+				}
+				if diffs := e.renormalise(true); len(diffs) != 0 {
+					t.Fatalf("rebuild differs: %+v", diffs)
+				}
+				return r
+			}
+			var forward, backward store.Reconciliation
+			t.Run("forward", func(t *testing.T) { forward = runOrder(t, []importDoc{tc.first, tc.second}) })
+			t.Run("reverse", func(t *testing.T) { backward = runOrder(t, []importDoc{tc.second, tc.first}) })
+			if !t.Failed() {
+				assertReconOrderEqual(t, forward, backward)
+			}
+		})
+	}
+
+	// Control: non-overlapping statements in different formats whose balances join still reconcile
+	// in both orders.
+	t.Run("non-overlapping cross-format joins cleanly", func(t *testing.T) {
+		janCSV := csvFile(40000,
+			csvRow{"2030-01-03", "FPI", 12000, "MADE UP PAYROLL"},
+			csvRow{"2030-01-20", "DEB", -2000, "MADE UP SHOP"},
+		)
+		febPDF := halifaxPDF(time.February, 50000, halifaxRows(time.February), "11-22-33", "12345678")
+		for name, docs := range map[string][]importDoc{
+			"csv then pdf": {{"manual-csv", janCSV}, {"halifax-pdf", febPDF}},
+			"pdf then csv": {{"halifax-pdf", febPDF}, {"manual-csv", janCSV}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				e := newEnv(t)
+				e.addFileAccount("bank-current")
+				for _, d := range docs {
+					e.importFile("bank-current", d.format, d.body)
+					e.catchUp()
+				}
+				if s := e.coverageState("bank-current"); s != "reconciled" {
+					t.Fatalf("coverage state %q, want reconciled", s)
+				}
+				accID := wantAccountID(ledger.SourceManual, "bank-current")
+				if r := e.recon(accID); r.BreakCount != 0 || r.FailedOn != nil || !sameDay(r.ReconciledThrough, monthEnd(time.February)) {
+					t.Fatalf("reconciliation %+v", r)
+				}
+			})
+		}
+	})
+}
+
+// Re-importing an overlapping CSV after editing a row's description, amount or running balance
+// leaves both versions stored; reconciliation must fail visibly in both import orders.
+func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *testing.T) {
+	t.Parallel()
+	orig := csvFile(10000,
+		csvRow{"2030-01-03", "DEB", -500, "MADE UP TYPO"},
+		csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
+	)
+	cases := []struct {
+		name        string
+		corrected   []byte
+		wantBreaks  int
+		wantFailed  time.Time
+		wantThrough time.Time
+		wantDiff    *int64
+	}{
+		{
+			name: "description changed",
+			corrected: csvFile(10000,
+				csvRow{"2030-01-03", "DEB", -500, "MADE UP FIXED"},
+				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
+			),
+			wantBreaks:  1,
+			wantFailed:  date("2030-01-03"),
+			wantThrough: date("2030-01-02"),
+			wantDiff:    new(int64(500)),
+		},
+		{
+			name: "amount and running balance changed",
+			corrected: csvFile(10000,
+				csvRow{"2030-01-03", "DEB", -600, "MADE UP TYPO"},
+				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
+			),
+			wantBreaks:  2,
+			wantFailed:  date("2030-01-03"),
+			wantThrough: date("2030-01-02"),
+			wantDiff:    new(int64(500)),
+		},
+		{
+			name: "opening balance shifted",
+			corrected: csvFile(20000,
+				csvRow{"2030-01-03", "DEB", -500, "MADE UP TYPO"},
+				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
+			),
+			wantBreaks:  2,
+			wantFailed:  date("2030-01-03"),
+			wantThrough: date("2030-01-02"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runOrder := func(t *testing.T, files [][]byte) store.Reconciliation {
+				t.Helper()
+				e := newEnv(t)
+				e.addFileAccount("bank-current")
+				for _, body := range files {
+					e.importFile("bank-current", "manual-csv", body)
+					if st := e.catchUp(); st.FilesRejected != 0 {
+						t.Fatalf("unexpected rejection: %+v", st)
+					}
+				}
+				if s := e.coverageState("bank-current"); s != "mismatch" {
+					t.Fatalf("coverage state %q, want \"mismatch\"", s)
+				}
+				accID := wantAccountID(ledger.SourceManual, "bank-current")
+				r := e.recon(accID)
+				if r.LastCheckOK == nil || *r.LastCheckOK || r.BreakCount != tc.wantBreaks ||
+					!sameDay(r.FailedOn, tc.wantFailed) || !sameDay(r.ReconciledThrough, tc.wantThrough) {
+					t.Fatalf("reconciliation %+v, want ok=false breaks=%d failed_on=%s through=%s",
+						r, tc.wantBreaks, tc.wantFailed.Format(time.DateOnly), tc.wantThrough.Format(time.DateOnly))
+				}
+				if tc.wantDiff != nil && (r.LastDiffMinor == nil || *r.LastDiffMinor != *tc.wantDiff) {
+					t.Fatalf("last_diff_minor %v, want %d", r.LastDiffMinor, *tc.wantDiff)
+				}
+				if diffs := e.renormalise(true); len(diffs) != 0 {
+					t.Fatalf("rebuild differs: %+v", diffs)
+				}
+				return r
+			}
+			var forward, backward store.Reconciliation
+			t.Run("original then corrected", func(t *testing.T) { forward = runOrder(t, [][]byte{orig, tc.corrected}) })
+			t.Run("corrected then original", func(t *testing.T) { backward = runOrder(t, [][]byte{tc.corrected, orig}) })
+			if !t.Failed() {
+				assertReconOrderEqual(t, forward, backward)
+			}
+		})
+	}
+}
