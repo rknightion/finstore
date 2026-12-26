@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -18,6 +19,45 @@ import (
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
+
+func TestServeAloneRequiresAnAbsoluteHTTPPublicURL(t *testing.T) {
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "ok\n")
+	}))
+	t.Cleanup(health.Close)
+	for _, publicURL := range []string{"finstore.example.test", "ftp://finstore.example.test", "https:///status"} {
+		t.Run(publicURL, func(t *testing.T) {
+			env := map[string]string{
+				config.EnvDatabaseURL:       "not-a-database-url",
+				config.EnvListenAddr:        health.Listener.Addr().String(),
+				config.EnvPublicURL:         publicURL,
+				config.EnvAllowedEmails:     ownerEmail,
+				config.EnvMonzoClientID:     monzotest.DefaultClientID,
+				config.EnvMonzoClientSecret: monzotest.DefaultClientSecret,
+			}
+			cfg, err := config.Load(func(k string) string { return env[k] })
+			if err != nil {
+				t.Fatalf("loading configuration for a non-serve command: %v", err)
+			}
+			var stderr bytes.Buffer
+			e := app.Env{Cfg: cfg, Stderr: &stderr}
+			if code := app.Healthcheck(t.Context(), e); code != app.ExitOK {
+				t.Fatalf("healthcheck exit %d: %s", code, stderr.String())
+			}
+			if code := app.Serve(t.Context(), e, nil); code != app.ExitError ||
+				!strings.Contains(stderr.String(), "FINSTORE_PUBLIC_URL must be an absolute http or https URL") {
+				t.Errorf("serve exit %d with %q, want a public URL configuration error", code, stderr.String())
+			}
+			if strings.Contains(stderr.String(), publicURL) {
+				t.Error("serve printed the invalid public URL")
+			}
+		})
+	}
+}
 
 // TestServeRunsItsScheduledJobs starts the service with its scheduler on, which the end-to-end
 // test turns off to drive every run itself. The status job's visible effect in the database is

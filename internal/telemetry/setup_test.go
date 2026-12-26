@@ -104,6 +104,47 @@ func TestSetupExportsTracesToTheTracesPathWithBasicAuth(t *testing.T) {
 	}
 }
 
+func TestSetupWarnsForIncompleteOTLPCredentials(t *testing.T) {
+	for _, tt := range []struct {
+		name, id, token string
+		wantWarning     bool
+	}{
+		{name: "neither"},
+		{name: "id only", id: "made-up-instance", wantWarning: true},
+		{name: "token only", token: "made-up-token", wantWarning: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out lockedBuffer
+			prev := errorOut
+			errorOut = &out
+			t.Cleanup(func() { errorOut = prev })
+			ctx := t.Context()
+			p, err := Setup(ctx, config.Config{OTLPEndpoint: telemetrytest.New(t).URL(),
+				OTLPInstanceID: tt.id, OTLPToken: tt.token}, serveID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := out.String()
+			if !tt.wantWarning {
+				if got != "" {
+					t.Errorf("setup without credentials logged %q, want silence", got)
+				}
+				return
+			}
+			if strings.Count(got, "\n") != 1 || !strings.Contains(got, `"level":"WARN"`) ||
+				!strings.Contains(got, "FINSTORE_OTLP_INSTANCE_ID") || !strings.Contains(got, "FINSTORE_OTLP_TOKEN") {
+				t.Errorf("setup logged %q, want one warning naming both variables", got)
+			}
+			if tt.id != "" && strings.Contains(got, tt.id) || tt.token != "" && strings.Contains(got, tt.token) {
+				t.Error("setup logged a credential value")
+			}
+		})
+	}
+}
+
 func TestSetupServiceVersionIsTheInjectedOne(t *testing.T) {
 	id := serveID
 	id.Version = "main-1234567"
