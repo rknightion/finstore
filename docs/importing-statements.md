@@ -69,9 +69,17 @@ is corrected, `finstore renormalise` reads every stored file again.
   previous one plus `amount`. Rows are oldest first, and a file whose dates go backwards is
   rejected.
 
-Importing a statement that overlaps one already imported is safe: rows are matched and stored once.
-That is how a part-month statement followed by the full month works. Statements can be imported in
-any order, oldest last if that is how you find them.
+Importing a statement of the same format that overlaps one already imported is safe when the shared
+rows match: identical rows keep the same key and are stored once. That is how a part-month
+statement followed by the full month works. Statements can be imported in any order, oldest last
+if that is how you find them.
+
+Overlapping statements in different formats (for example `halifax-pdf` and `manual-csv` covering
+the same days), or a re-imported file where a row's description, amount or running balance changed,
+produce distinct keys and leave both entries stored. Reconciliation checks every day's stored rows
+against their running balances and statement bounds, so any duplicate or balance conflict fails as
+a `mismatch` with `failed_on` naming the earliest failing day. Non-overlapping statements in
+different formats still join normally when their balances match.
 
 If two statements do not join up, both are still imported, and the gap between them is recorded and
 shown in the coverage view until the missing statement arrives. For PDF statements a gap is a break

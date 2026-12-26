@@ -187,7 +187,8 @@ type Reconciliation struct {
 	KnownException    *string
 	// AcceptedDiffMinor is the difference the operator accepted with KnownException.
 	AcceptedDiffMinor *int64
-	// FailedOn is, for running_balance, the earliest day that does not add up (a date).
+	// FailedOn is, for running_balance and file_continuity, the earliest day whose rows do not add
+	// up to their running balances (or where overlapping statements conflict).
 	FailedOn *time.Time
 	// AnchorDiffMinor is, for balance_movement, the balance minus the running sum the check is
 	// anchored on once LastCheckAt is set, and the latest reading's before that.
@@ -1323,20 +1324,21 @@ func (c Core) AmountsArrivedAfter(ctx context.Context, accountID uuid.UUID, seq 
 	return out, nil
 }
 
-// DayRow is one transaction as the running_balance check reads it: its day, its amount and the
-// content of its latest version.
+// DayRow is one transaction as the running_balance and file_continuity checks read it: its day,
+// its amount, its source and the content of its latest version.
 type DayRow struct {
 	TxnDate     time.Time // a date
 	AmountMinor int64
+	Source      string
 	Content     json.RawMessage
 }
 
 // LiveTransactionRows returns the account's transactions that have not disappeared and are not
-// declined, with their latest version's content, ordered by day, then source key.
+// declined, with their source and latest version's content, ordered by day, then source key.
 func (c Core) LiveTransactionRows(ctx context.Context, accountID uuid.UUID) ([]DayRow, error) {
 	// The current version is the newest one with the row's hash: an older version loaded late has
 	// a higher version number but is not what the row mirrors.
-	rows, err := c.q.Query(ctx, c.sql(`SELECT t.txn_date, t.amount_minor, v.content
+	rows, err := c.q.Query(ctx, c.sql(`SELECT t.txn_date, t.amount_minor, t.source, v.content
 		FROM core.transaction t
 		CROSS JOIN LATERAL (SELECT content FROM core.transaction_version
 		  WHERE transaction_id = t.id AND content_hash = t.current_hash
@@ -1349,7 +1351,7 @@ func (c Core) LiveTransactionRows(ctx context.Context, accountID uuid.UUID) ([]D
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DayRow, error) {
 		var d DayRow
 		var content []byte
-		err := r.Scan(&d.TxnDate, &d.AmountMinor, &content)
+		err := r.Scan(&d.TxnDate, &d.AmountMinor, &d.Source, &content)
 		d.Content = content
 		return d, err
 	})
