@@ -1,0 +1,16 @@
+name: ghcr-cleanup
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  prune:
+    permissions:
+      contents: read
+      packages: write # required by the reusable workflow, even for dry runs
+    uses: rknightion/.github/.github/workflows/ghcr-cleanup.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+    with:
+      packages: finstore
+      dry-run: true
