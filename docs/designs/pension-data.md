@@ -28,7 +28,8 @@ line with the code, and these points differ from the first proposal:
 *   Freetrade brought two event types, `income` and `corporate_action`, and a third check,
     `closing_cash`. A buy printed in euros keeps its euro amount, and its cash is derived in sterling.
 *   The Aviva script reads one page at a time, and a second call combines the three parts.
-*   `account accept-gap` refuses investment accounts, as `account accept-difference` does.
+*   `account accept-gap` refuses investment accounts. `account accept-difference` refuses them too,
+    except an ended Freetrade account (see [Investment accounts](../investment-accounts.md)).
 *   The operator's documentation is the pages above and [Telemetry](../telemetry.md), not one
     operations page.
 *   The work raised `NormaliserRev` to 6. Later changes have raised it again.
@@ -431,8 +432,9 @@ to zero.
 `holding_check` stores the per-instrument result of the last check, and `agent.holdings` shows expected
 units and the difference only for that checked snapshot.
 
-`account accept-difference` keeps refusing these accounts. A permanent difference stays an honest
-`mismatch`, and the operator can silence its alert.
+`account accept-difference` refuses these accounts, except an ended account checked by `closing_cash`,
+whose missing rows may never arrive. Any other permanent difference stays an honest `mismatch`, and the
+operator can silence its alert.
 
 ### Import cadence
 

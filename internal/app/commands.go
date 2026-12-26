@@ -519,12 +519,15 @@ func acceptDifference(ctx context.Context, e Env, t cliTelemetry, slug, reason s
 		if err != nil {
 			return err
 		}
-		if account.Feed != feedAPI {
-			return fmt.Errorf("account %s is fed by statement files: a gap between two statements closes when the missing statement is imported, or with account accept-gap when the bank issued none", slug)
-		}
 		rec, err := core.GetReconciliation(ctx, account.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
+		}
+		if !ledger.DifferenceAcceptable(account, rec) {
+			if strings.HasPrefix(account.Source, "investment:") {
+				return fmt.Errorf("account %s: an investment account's difference can be accepted only for a Freetrade account that has ended", slug)
+			}
+			return fmt.Errorf("account %s is fed by statement files: a gap between two statements closes when the missing statement is imported, or with account accept-gap when the bank issued none", slug)
 		}
 		if rec.LastDiffMinor == nil || *rec.LastDiffMinor == 0 {
 			return fmt.Errorf("account %s has no balance difference to accept", slug)

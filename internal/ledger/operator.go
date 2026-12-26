@@ -55,7 +55,7 @@ type AccountAdd struct {
 }
 
 // AcceptDifference is the payload of an accept_difference operator entry: the account's checks
-// pass while their difference (balance minus running sum) equals DiffMinor.
+// pass while their difference equals DiffMinor. It applies where DifferenceAcceptable says so.
 type AcceptDifference struct {
 	Slug      string `json:"slug"`
 	DiffMinor *int64 `json:"diff_minor"`
@@ -67,7 +67,7 @@ func (a *applier) operatorEntry(ctx context.Context, e *store.OperatorEntry) err
 	case EntryAccountAdd:
 		return a.accountAdd(ctx, e.Payload)
 	case EntryAcceptDifference:
-		return a.acceptDifference(ctx, e.Payload)
+		return a.acceptDifference(ctx, e.Payload, e.EnteredAt)
 	case EntryAccountEnd:
 		return a.accountEnd(ctx, e.Payload, e.EnteredAt)
 	case EntryAcceptGap:
@@ -133,9 +133,20 @@ func (a *applier) accountAdd(ctx context.Context, payload []byte) error {
 	return nil
 }
 
+// DifferenceAcceptable reports whether the operator may accept the account's difference. It can
+// for an account an API feeds. A file-fed account can only when it is an ended investment account
+// checked by closing_cash: it states no balance and is over, so a missing row may never arrive.
+// An open one is not checked yet, a bank account's state follows its statement gaps, and the other
+// investment methods find faults that one accepted cash difference would hide.
+func DifferenceAcceptable(acc store.Account, rec store.Reconciliation) bool {
+	return acc.Feed == feedAPI || (strings.HasPrefix(acc.Source, investmentSourcePrefix) &&
+		acc.EndedOn != nil && rec.Method == methodClosingCash)
+}
+
 // acceptDifference records the accepted difference and its reason on the account's
-// reconciliation row and re-evaluates the last check, if there has been one.
-func (a *applier) acceptDifference(ctx context.Context, payload []byte) error {
+// reconciliation row and re-evaluates the last check, if there has been one. at is when the entry
+// was entered.
+func (a *applier) acceptDifference(ctx context.Context, payload []byte, at time.Time) error {
 	var p AcceptDifference
 	if err := json.Unmarshal(payload, &p); err != nil || p.Slug == "" || p.DiffMinor == nil || p.Reason == "" {
 		return unparseable("bad_payload")
@@ -147,23 +158,32 @@ func (a *applier) acceptDifference(ctx context.Context, payload []byte) error {
 	if err != nil {
 		return err
 	}
-	// Accepted differences apply to API-fed accounts only: a file account's state follows its
-	// statement gaps, which an accepted difference does not close.
-	if acc.Feed != feedAPI {
+	rec, err := a.core.GetReconciliation(ctx, acc.ID)
+	// A platform has no reconciliation row and is never acceptable.
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if !DifferenceAcceptable(acc, rec) {
 		return unparseable("file_account")
 	}
-	rec, err := a.core.GetReconciliation(ctx, acc.ID)
 	if err != nil {
 		return err
 	}
 	reason, diff := p.Reason, *p.DiffMinor
 	rec.KnownException = &reason
 	rec.AcceptedDiffMinor = &diff
-	if rec.LastDiffMinor != nil {
+	// A file-fed account's method is run again below. evaluate is for API accounts: it would keep the
+	// failure the last run counted.
+	if acc.Feed == feedAPI && rec.LastDiffMinor != nil {
 		evaluate(&rec)
 	}
 	if err := a.core.PutReconciliation(ctx, rec); err != nil {
 		return err
+	}
+	if acc.Feed != feedAPI {
+		if err := a.runInvestmentMethod(ctx, acc, at); err != nil {
+			return err
+		}
 	}
 	// The reason replaced known_exception; a shared bank reference that still holds is reported
 	// again in its place.

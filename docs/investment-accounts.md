@@ -46,8 +46,10 @@ A rejected investment file exits 2 with one of these reasons, and its bytes stay
 
 A byte-identical file reports "already imported" and stores nothing. A platform has no reconciliation
 state, is left out of `agent.coverage`, and cannot be ended: end each child on its own with `account
-end`, which stops it being import due and judges it on data up to that date. `account accept-difference`
-and `account accept-gap` refuse these accounts, so a permanent difference stays an honest `mismatch`.
+end`, which stops it being import due and judges it on data up to that date. `account accept-gap`
+refuses these accounts. `account accept-difference` refuses them too, except for a Freetrade child
+that has ended (see [Checking the cash](#freetrade-activity-statements)). Any other permanent difference
+stays an honest `mismatch`.
 
 A child is **import due** when its newest valuation is more than 70 days old, or it has none, so a
 two-month routine does not raise it. The bank statement threshold stays 35 days.
@@ -348,10 +350,20 @@ Freetrade child, `core.holding_check` and `agent.holdings` hold nothing for it, 
 closed account holds no cash: the `cash_minor` of its events with an effective date on or before that day
 must sum to zero. Then it is `reconciled` through that day; otherwise it is a `mismatch`, and
 `last_diff_minor` is 0 minus the replayed cash. End a Freetrade child only once the account has closed:
-ending one that still holds cash makes it a mismatch by that cash. `account accept-difference` refuses it,
-so a difference stays an honest `mismatch`. An export whose sterling rows come to nothing on their own
-ends below zero by the derived sterling cost of its euro buys, and is a `mismatch` by that amount: the
-export lacks the sterling rows that paid for them.
+ending one that still holds cash makes it a mismatch by that cash. An export whose sterling rows come to
+nothing on their own ends below zero by the derived sterling cost of its euro buys, and is a `mismatch` by
+that amount: the export lacks the sterling rows that paid for them.
+
+**Accepting the difference.** Once the account has ended, the owner can accept a difference that will
+never clear:
+
+```sh
+docker exec finstore finstore account accept-difference --slug <platform>-sipp --reason "<why>"
+```
+
+It accepts the difference the account has now, and the account is then `reconciled` through its end date.
+`last_diff_minor` still shows the difference. A different difference later is a `mismatch` again, for
+example after another import or a change of end date. The command refuses an account that has not ended.
 
 ## Pension statements and trade confirmations
 
