@@ -151,11 +151,25 @@ func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at
 		stmts = slices.DeleteFunc(stmts, func(s store.Statement) bool { return s.FirstDate.After(*acc.EndedOn) })
 	}
 	stmts = orderStatements(stmts)
+	var rows []store.DayRow
+	var stmtBals map[int64][]store.StatementBalance
 	var gaps []store.FileGap
 	var through time.Time
 	var chains []stmtChain
 	if len(stmts) > 0 {
-		gaps, through, chains = statementChains(stmts)
+		rows, err = a.core.LiveTransactionRows(ctx, acc.ID)
+		if err != nil {
+			return err
+		}
+		if acc.EndedOn != nil {
+			rows = slices.DeleteFunc(rows, func(r store.DayRow) bool { return r.TxnDate.After(*acc.EndedOn) })
+		}
+		bals, err := a.core.StatementBalances(ctx, acc.ID)
+		if err != nil {
+			return err
+		}
+		stmtBals = indexStatementBalances(bals)
+		gaps, through, chains = statementChains(stmts, rows, stmtBals)
 	}
 	if acc.EndedOn != nil {
 		gaps = slices.DeleteFunc(gaps, func(g store.FileGap) bool { return g.BeforeDate.After(*acc.EndedOn) })
@@ -174,18 +188,7 @@ func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at
 		rec.BreakCount, rec.ReconciledThrough, rec.LastCheckOK, rec.LastDiffMinor, rec.LastCheckAt, rec.FailedOn = 0, nil, nil, nil, nil, nil
 		return a.core.PutReconciliation(ctx, rec)
 	}
-	rows, err := a.core.LiveTransactionRows(ctx, acc.ID)
-	if err != nil {
-		return err
-	}
-	if acc.EndedOn != nil {
-		rows = slices.DeleteFunc(rows, func(r store.DayRow) bool { return r.TxnDate.After(*acc.EndedOn) })
-	}
-	stmtBals, err := a.core.StatementBalances(ctx, acc.ID)
-	if err != nil {
-		return err
-	}
-	txBreaks := checkFileChains(chains, rows, acc.EndedOn, indexStatementBalances(stmtBals))
+	txBreaks := checkFileChains(chains, rows, acc.EndedOn, stmtBals)
 
 	open := slices.DeleteFunc(slices.Clone(gaps), func(g store.FileGap) bool { return g.AcceptedReason != nil })
 	var diff int64
@@ -303,15 +306,16 @@ func orderStatements(stmts []store.Statement) []store.Statement {
 
 // continuity walks statements and returns the gaps in walk order and the last date reached.
 func continuity(stmts []store.Statement) ([]store.FileGap, time.Time) {
-	gaps, through, _ := statementChains(orderStatements(stmts))
+	gaps, through, _ := statementChains(orderStatements(stmts), nil, nil)
 	return gaps, through
 }
 
 // statementChains partitions ordered non-empty statements into date-overlapping clusters, resolves
-// each cluster's opening and closing balance (following the complete balance path across same-day
-// fragments), and returns the gaps in walk order, the last date reached, and the contiguous chains
-// split at each gap.
-func statementChains(stmts []store.Statement) ([]store.FileGap, time.Time, []stmtChain) {
+// each cluster's opening and closing balance (preferring the deduplicated live row trail on
+// boundary days so overlapping partial/full same-day statements resolve cleanly, falling back to
+// statement-level trails when row data is absent or conflicted), and returns the gaps in walk
+// order, the last date reached, and the contiguous chains split at each gap.
+func statementChains(stmts []store.Statement, rows []store.DayRow, stmtBals map[int64][]store.StatementBalance) ([]store.FileGap, time.Time, []stmtChain) {
 	var clusters []dateCluster
 	for _, s := range stmts {
 		if len(clusters) == 0 || s.FirstDate.After(clusters[len(clusters)-1].lastDate) {
@@ -328,8 +332,9 @@ func statementChains(stmts []store.Statement) ([]store.FileGap, time.Time, []stm
 			c.lastDate = s.LastDate
 		}
 	}
+	dayRows := indexFileDays(rows)
 	for i := range clusters {
-		resolveCluster(&clusters[i])
+		resolveCluster(&clusters[i], dayRows, stmtBals)
 	}
 	// If a single-day cluster forms an Eulerian circuit (any vertex is a valid start=end), hint
 	// its balance from the next cluster when present; the forward walk still prefers the preceding
@@ -388,7 +393,84 @@ func statementChains(stmts []store.Statement) ([]store.FileGap, time.Time, []stm
 	return gaps, reachDate, chains
 }
 
-func resolveCluster(c *dateCluster) {
+func indexFileDays(rows []store.DayRow) map[string]fileDay {
+	if len(rows) == 0 {
+		return nil
+	}
+	days := groupFileDays(rows)
+	out := make(map[string]fileDay, len(days))
+	for _, d := range days {
+		out[dateKey(d.date)] = d
+	}
+	return out
+}
+
+func dayRowEdges(d fileDay) ([][2]int64, bool) {
+	if d.badRow || len(d.edges) == 0 {
+		return nil, false
+	}
+	edges := make([][2]int64, len(d.edges))
+	for i, e := range d.edges {
+		edges[i] = [2]int64{e.before, e.after}
+	}
+	return edges, true
+}
+
+func stmtDayEdges(s store.Statement, day time.Time, stmtBals map[int64][]store.StatementBalance) ([][2]int64, bool) {
+	snaps := stmtBals[s.RawSeq]
+	if len(snaps) == 0 {
+		return nil, false
+	}
+	rowSnaps := snaps[:len(snaps)-1]
+	var edges [][2]int64
+	prevBal := s.OpeningMinor
+	for _, snap := range rowSnaps {
+		if snap.OnDate.Equal(day) {
+			edges = append(edges, [2]int64{prevBal, snap.BalanceMinor})
+		}
+		prevBal = snap.BalanceMinor
+	}
+	return edges, true
+}
+
+func subtractEdges(all, sub [][2]int64) ([][2]int64, bool) {
+	need := make(map[[2]int64]int, len(sub))
+	for _, e := range sub {
+		need[e]++
+	}
+	rem := make([][2]int64, 0, max(0, len(all)-len(sub)))
+	for _, e := range all {
+		if need[e] > 0 {
+			need[e]--
+			continue
+		}
+		rem = append(rem, e)
+	}
+	for _, n := range need {
+		if n > 0 {
+			return nil, false
+		}
+	}
+	return rem, true
+}
+
+func pickRichestBoundaryStmt(stmts []store.Statement, day time.Time, stmtBals map[int64][]store.StatementBalance) store.Statement {
+	best := stmts[0]
+	if len(stmts) == 1 || len(stmtBals) == 0 {
+		return best
+	}
+	bestEdges, _ := stmtDayEdges(best, day, stmtBals)
+	bestCount := len(bestEdges)
+	for _, s := range stmts[1:] {
+		edges, _ := stmtDayEdges(s, day, stmtBals)
+		if len(edges) > bestCount {
+			best, bestCount = s, len(edges)
+		}
+	}
+	return best
+}
+
+func resolveCluster(c *dateCluster, dayRows map[string]fileDay, stmtBals map[int64][]store.StatementBalance) {
 	for _, s := range c.stmts {
 		if s.FirstDate.Equal(c.firstDate) && s.ExactPeriod {
 			c.openExact = true
@@ -398,6 +480,50 @@ func resolveCluster(c *dateCluster) {
 		}
 	}
 	if c.firstDate.Equal(c.lastDate) {
+		if d, ok := dayRows[dateKey(c.firstDate)]; ok {
+			if edges, ok := dayRowEdges(d); ok {
+				if tr, ok := evalStmtTrail(edges); ok {
+					stmtOpens := make(map[int64]bool, len(c.stmts))
+					stmtCloses := make(map[int64]bool, len(c.stmts))
+					for _, s := range c.stmts {
+						stmtOpens[s.OpeningMinor] = true
+						stmtCloses[s.ClosingMinor] = true
+					}
+					if !tr.isCircuit {
+						if stmtOpens[tr.open] && stmtCloses[tr.close] {
+							c.openMinor = tr.open
+							c.closeMinor = tr.close
+							return
+						}
+					} else {
+						valid := make(map[int64]bool)
+						for v := range tr.vertices {
+							if stmtOpens[v] && stmtCloses[v] {
+								valid[v] = true
+							}
+						}
+						if len(valid) == 1 {
+							for v := range valid {
+								c.openMinor = v
+								c.closeMinor = v
+							}
+							return
+						}
+						if len(valid) > 1 {
+							c.isCircuit = true
+							c.circuitVertices = valid
+							for _, s := range c.stmts {
+								if valid[s.OpeningMinor] {
+									c.openMinor = s.OpeningMinor
+									c.closeMinor = s.OpeningMinor
+									return
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		if tr, ok := resolveStmtTrail(c.stmts); ok {
 			if tr.isCircuit {
 				c.isCircuit = true
@@ -434,15 +560,56 @@ func resolveCluster(c *dateCluster) {
 		}
 	}
 
-	c.openMinor = multiStarts[0].OpeningMinor
-	if len(dayStarts) > 0 {
-		if tr, ok := resolveStmtTrail(dayStarts); ok && !tr.isCircuit && tr.close == c.openMinor {
+	openStmt := pickRichestBoundaryStmt(multiStarts, c.firstDate, stmtBals)
+	c.openMinor = openStmt.OpeningMinor
+	resolvedOpen := false
+	firstEdges, hasFirstEdges := dayRowEdges(dayRows[dateKey(c.firstDate)])
+	if hasFirstEdges {
+		if tr, ok := evalStmtTrail(firstEdges); ok && !tr.isCircuit &&
+			(slices.ContainsFunc(multiStarts, func(s store.Statement) bool { return s.OpeningMinor == tr.open }) ||
+				slices.ContainsFunc(dayStarts, func(s store.Statement) bool { return s.OpeningMinor == tr.open })) {
+			c.openMinor = tr.open
+			resolvedOpen = true
+		}
+	}
+	if !resolvedOpen && len(dayStarts) > 0 {
+		if hasFirstEdges {
+			if sub, ok := stmtDayEdges(openStmt, c.firstDate, stmtBals); ok {
+				if rem, ok := subtractEdges(firstEdges, sub); ok {
+					if tr, ok := evalStmtTrail(rem); ok && !tr.isCircuit && tr.close == c.openMinor &&
+						slices.ContainsFunc(dayStarts, func(s store.Statement) bool { return s.OpeningMinor == tr.open }) {
+						c.openMinor = tr.open
+					}
+				}
+			}
+		} else if tr, ok := resolveStmtTrail(dayStarts); ok && !tr.isCircuit && tr.close == c.openMinor {
 			c.openMinor = tr.open
 		}
 	}
-	c.closeMinor = multiEnds[0].ClosingMinor
-	if len(dayEnds) > 0 {
-		if tr, ok := resolveStmtTrail(dayEnds); ok && !tr.isCircuit && tr.open == c.closeMinor {
+
+	closeStmt := pickRichestBoundaryStmt(multiEnds, c.lastDate, stmtBals)
+	c.closeMinor = closeStmt.ClosingMinor
+	resolvedClose := false
+	lastEdges, hasLastEdges := dayRowEdges(dayRows[dateKey(c.lastDate)])
+	if hasLastEdges {
+		if tr, ok := evalStmtTrail(lastEdges); ok && !tr.isCircuit &&
+			(slices.ContainsFunc(multiEnds, func(s store.Statement) bool { return s.ClosingMinor == tr.close }) ||
+				slices.ContainsFunc(dayEnds, func(s store.Statement) bool { return s.ClosingMinor == tr.close })) {
+			c.closeMinor = tr.close
+			resolvedClose = true
+		}
+	}
+	if !resolvedClose && len(dayEnds) > 0 {
+		if hasLastEdges {
+			if sub, ok := stmtDayEdges(closeStmt, c.lastDate, stmtBals); ok {
+				if rem, ok := subtractEdges(lastEdges, sub); ok {
+					if tr, ok := evalStmtTrail(rem); ok && !tr.isCircuit && tr.open == c.closeMinor &&
+						slices.ContainsFunc(dayEnds, func(s store.Statement) bool { return s.ClosingMinor == tr.close }) {
+						c.closeMinor = tr.close
+					}
+				}
+			}
+		} else if tr, ok := resolveStmtTrail(dayEnds); ok && !tr.isCircuit && tr.open == c.closeMinor {
 			c.closeMinor = tr.close
 		}
 	}
@@ -591,8 +758,6 @@ func indexStatementBalances(bals []store.StatementBalance) map[int64][]store.Sta
 }
 
 type stmtDaySpan struct {
-	open      int64
-	close     int64
 	rowCount  int
 	edges     [][2]int64
 	hasBefore bool
@@ -641,10 +806,6 @@ func buildStmtDayIndex(ch stmtChain, days []fileDay, stmtBals map[int64][]store.
 				edges:     edges,
 				hasBefore: s.FirstDate.Before(fd.date),
 				hasAfter:  s.LastDate.After(fd.date),
-			}
-			if len(edges) > 0 {
-				span.open = edges[0][0]
-				span.close = edges[len(edges)-1][1]
 			}
 			idx.byDay[k] = append(idx.byDay[k], span)
 		}
@@ -738,9 +899,11 @@ func checkOneChainFrom(ch stmtChain, days []fileDay, startOpen int64, endedOn *t
 	return checkStatementBounds(ch, days, startOpen, dayClose, endedOn)
 }
 
-// dayHasStatementOverlapConflict reports whether overlapping statements on d duplicated rows
-// forming a balanced cycle (or disagreed with a strictly spanning statement's row count), while
-// still allowing legitimate split same-day fragments and identical deduplicated overlaps.
+// dayHasStatementOverlapConflict reports whether overlapping statements on d have evidence of
+// duplicated or conflicting transactions (disagreeing with a strictly spanning statement's row
+// count, conflicting day-boundary prefixes/suffixes, incompatible overlapping row sequences, or
+// excess live edges forming a directed cycle), while still allowing disjoint same-day fragments
+// (including separate round trips revisiting the same balance) and identical deduplicated overlaps.
 func dayHasStatementOverlapConflict(d fileDay, spans []stmtDaySpan, allHaveSnapshots bool) bool {
 	if len(spans) == 0 {
 		return false
@@ -782,39 +945,36 @@ func dayHasStatementOverlapConflict(d fileDay, spans []stmtDaySpan, allHaveSnaps
 		return true
 	}
 
-	// Two statements that both traverse a cycle through the same balance on this day cannot be
-	// disjoint sequential fragments when live rows exceed every single statement's row count.
-	cycleStmts := make(map[int64]int)
+	liveEdge := make(map[[2]int64]int, len(d.edges))
+	for _, e := range d.edges {
+		liveEdge[[2]int64{e.before, e.after}]++
+	}
+
 	maxStmtEdge := make(map[[2]int64]int)
+	unique := make([]stmtDaySpan, 0, len(active))
 	for _, sp := range active {
-		visitedBal := make(map[int64]int, len(sp.edges)+1)
-		visitedBal[sp.open] = 1
-		edgeCount := make(map[[2]int64]int, len(sp.edges))
-		for _, e := range sp.edges {
-			visitedBal[e[1]]++
-			edgeCount[e]++
-		}
-		for bal, n := range visitedBal {
-			if n >= 2 {
-				cycleStmts[bal]++
-				if cycleStmts[bal] >= 2 {
-					return true
-				}
-			}
-		}
-		for e, n := range edgeCount {
+		for e, n := range countEdges(sp.edges) {
 			if n > maxStmtEdge[e] {
 				maxStmtEdge[e] = n
+			}
+		}
+		if !slices.ContainsFunc(unique, func(u stmtDaySpan) bool {
+			return u.hasBefore == sp.hasBefore && u.hasAfter == sp.hasAfter && slices.Equal(u.edges, sp.edges)
+		}) {
+			unique = append(unique, sp)
+		}
+	}
+
+	for i := range unique {
+		for j := i + 1; j < len(unique); j++ {
+			if !spansPairCompatible(unique[i], unique[j], liveEdge) {
+				return true
 			}
 		}
 	}
 
 	// Excess live edges beyond any single statement's count forming a directed cycle indicate a
 	// duplicated zero-sum cycle (for example editing both descriptions of a credit/debit pair).
-	liveEdge := make(map[[2]int64]int, len(d.edges))
-	for _, e := range d.edges {
-		liveEdge[[2]int64{e.before, e.after}]++
-	}
 	var excess [][2]int64
 	for e, n := range liveEdge {
 		if n > maxStmtEdge[e] {
@@ -822,6 +982,106 @@ func dayHasStatementOverlapConflict(d fileDay, spans []stmtDaySpan, allHaveSnaps
 		}
 	}
 	return hasDirectedCycle(excess)
+}
+
+func countEdges(edges [][2]int64) map[[2]int64]int {
+	out := make(map[[2]int64]int, len(edges))
+	for _, e := range edges {
+		out[e]++
+	}
+	return out
+}
+
+func spansPairCompatible(a, b stmtDaySpan, liveEdge map[[2]int64]int) bool {
+	if a.hasBefore && b.hasBefore {
+		n := min(len(a.edges), len(b.edges))
+		if !slices.Equal(a.edges[:n], b.edges[:n]) {
+			return false
+		}
+	}
+	if a.hasAfter && b.hasAfter {
+		n := min(len(a.edges), len(b.edges))
+		if !slices.Equal(a.edges[len(a.edges)-n:], b.edges[len(b.edges)-n:]) {
+			return false
+		}
+	}
+
+	cntA := countEdges(a.edges)
+	cntB := countEdges(b.edges)
+	var req map[[2]int64]int
+	for e, na := range cntA {
+		if nb := cntB[e]; nb > 0 && na+nb > liveEdge[e] {
+			if req == nil {
+				req = make(map[[2]int64]int)
+			}
+			req[e] = na + nb - liveEdge[e]
+		}
+	}
+	if len(req) == 0 {
+		return true
+	}
+
+	coversReq := func(overlap [][2]int64) bool {
+		if len(overlap) == 0 {
+			return false
+		}
+		have := countEdges(overlap)
+		for e, need := range req {
+			if have[e] < need {
+				return false
+			}
+		}
+		return true
+	}
+
+	if len(a.edges) <= len(b.edges) && coversReq(a.edges) && subsliceFits(a, b) {
+		return true
+	}
+	if len(b.edges) <= len(a.edges) && coversReq(b.edges) && subsliceFits(b, a) {
+		return true
+	}
+	if !a.hasAfter && !b.hasBefore {
+		maxK := min(len(a.edges), len(b.edges)) - 1
+		for k := 1; k <= maxK; k++ {
+			if slices.Equal(a.edges[len(a.edges)-k:], b.edges[:k]) && coversReq(b.edges[:k]) {
+				return true
+			}
+		}
+	}
+	if !b.hasAfter && !a.hasBefore {
+		maxK := min(len(a.edges), len(b.edges)) - 1
+		for k := 1; k <= maxK; k++ {
+			if slices.Equal(b.edges[len(b.edges)-k:], a.edges[:k]) && coversReq(a.edges[:k]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// subsliceFits reports whether inner.edges appears as a contiguous subslice of outer.edges at a
+// position permitted by their hasBefore/hasAfter day-boundary anchors.
+func subsliceFits(inner, outer stmtDaySpan) bool {
+	n, m := len(inner.edges), len(outer.edges)
+	if n > m {
+		return false
+	}
+	startMin, startMax := 0, m-n
+	if inner.hasBefore {
+		startMax = 0
+	}
+	if inner.hasAfter {
+		startMin = m - n
+	}
+	if startMin > startMax {
+		return false
+	}
+	for i := startMin; i <= startMax; i++ {
+		if slices.Equal(outer.edges[i:i+n], inner.edges) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDirectedCycle(edges [][2]int64) bool {

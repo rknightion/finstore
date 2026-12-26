@@ -639,3 +639,75 @@ func TestSameDaySplitCSVFragmentsReconcileInAllOrders(t *testing.T) {
 		})
 	}
 }
+
+// A same-day partial CSV that is an identical subset of a full-day CSV (prefix or suffix) plus a
+// next-day CSV, and two disjoint same-day round-trip CSV fragments revisiting the same balance,
+// must both reconcile with zero gaps in every import order.
+func TestSameDaySubsetAndRoundTripCSVFragmentsReconcileInAllOrders(t *testing.T) {
+	t.Parallel()
+	full := csvFile(100,
+		csvRow{"2030-01-10", "FPI", 50, "MADE UP MORNING"},
+		csvRow{"2030-01-10", "FPI", 50, "MADE UP AFTERNOON"},
+	)
+	partialPrefix := csvFile(100, csvRow{"2030-01-10", "FPI", 50, "MADE UP MORNING"})
+	partialSuffix := csvFile(150, csvRow{"2030-01-10", "FPI", 50, "MADE UP AFTERNOON"})
+	prev := csvFile(50, csvRow{"2030-01-09", "FPI", 50, "MADE UP PREV"})
+	next := csvFile(200, csvRow{"2030-01-11", "FPI", 50, "MADE UP NEXT"})
+
+	runClean := func(t *testing.T, files [][]byte, wantThrough time.Time) {
+		t.Helper()
+		e := newEnv(t)
+		e.addFileAccount("bank-current")
+		for _, body := range files {
+			e.importFile("bank-current", "manual-csv", body)
+			if st := e.catchUp(); st.FilesRejected != 0 {
+				t.Fatalf("unexpected rejection: %+v", st)
+			}
+		}
+		if g := e.gaps("bank-current"); len(g) != 0 {
+			t.Fatalf("spurious gaps: %+v", g)
+		}
+		if s := e.coverageState("bank-current"); s != "reconciled" {
+			t.Fatalf("coverage state %q, want reconciled", s)
+		}
+		accID := wantAccountID(ledger.SourceManual, "bank-current")
+		r := e.recon(accID)
+		if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
+			!sameDay(r.ReconciledThrough, wantThrough) {
+			t.Fatalf("reconciliation %+v", r)
+		}
+		if diffs := e.renormalise(true); len(diffs) != 0 {
+			t.Fatalf("rebuild differs: %+v", diffs)
+		}
+	}
+
+	perms3 := [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
+	prefixDocs := [][]byte{full, partialPrefix, next}
+	for _, p := range perms3 {
+		t.Run(fmt.Sprintf("prefix_subset_%d%d%d", p[0], p[1], p[2]), func(t *testing.T) {
+			runClean(t, [][]byte{prefixDocs[p[0]], prefixDocs[p[1]], prefixDocs[p[2]]}, date("2030-01-11"))
+		})
+	}
+	suffixDocs := [][]byte{full, partialSuffix, next}
+	for _, p := range perms3 {
+		t.Run(fmt.Sprintf("suffix_subset_%d%d%d", p[0], p[1], p[2]), func(t *testing.T) {
+			runClean(t, [][]byte{prev, suffixDocs[p[0]], suffixDocs[p[1]], suffixDocs[p[2]]}, date("2030-01-11"))
+		})
+	}
+
+	morning := csvFile(100,
+		csvRow{"2030-01-05", "FPI", 30, "MADE UP MORNING IN"},
+		csvRow{"2030-01-05", "DEB", -30, "MADE UP MORNING OUT"},
+	)
+	afternoon := csvFile(100,
+		csvRow{"2030-01-05", "FPI", 20, "MADE UP AFTERNOON IN"},
+		csvRow{"2030-01-05", "DEB", -20, "MADE UP AFTERNOON OUT"},
+	)
+	nextDay := csvFile(100, csvRow{"2030-01-06", "DEB", -10, "MADE UP NEXT"})
+	t.Run("disjoint_round_trips_morning_then_afternoon", func(t *testing.T) {
+		runClean(t, [][]byte{morning, afternoon, nextDay}, date("2030-01-06"))
+	})
+	t.Run("disjoint_round_trips_afternoon_then_morning", func(t *testing.T) {
+		runClean(t, [][]byte{afternoon, morning, nextDay}, date("2030-01-06"))
+	})
+}
