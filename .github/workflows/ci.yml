@@ -33,6 +33,15 @@ jobs:
         with:
           scope: test
           save: 'true'
+      - name: Get Go version for tbls cache
+        id: tbls-go
+        run: printf 'version=%s\n' "$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+      - name: Restore tbls cache
+        id: tbls-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/tbls-*
+          key: tbls-${{ runner.os }}-${{ runner.arch }}-${{ steps.tbls-go.outputs.version }}-${{ hashFiles('justfile') }}
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: "1.60.0"
@@ -49,6 +58,12 @@ jobs:
       - uses: rknightion/.github/.github/actions/setup-uv@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - run: uv sync --locked
       - run: just check </dev/null
+      - name: Save tbls cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tbls-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/tbls-*
+          key: ${{ steps.tbls-cache.outputs.cache-primary-key }}
 
   docker-build:
     name: docker image build
