@@ -186,35 +186,33 @@ func (f *fakeReader) FinanceProfile(ctx context.Context, p FinanceProfileParams)
 	return f.profile(ctx, p)
 }
 
-func sp(s string) *string { return &s }
-
 // A small, made-up ledger.
 var (
 	sampleOverview = Overview{
 		Accounts: []Account{{
 			AccountSlug: "current", Source: "monzo", Feed: "api", Type: "uk_retail", Name: "Current", Currency: "GBP",
-			EarliestDate: sp("2030-01-01"), LatestDate: sp("2030-03-01"), TransactionCount: 12,
-			ReconciliationState: "reconciled", ReconciledThrough: sp("2030-03-01"),
-			Gaps: []Gap{{From: sp("2030-02-01"), To: sp("2030-02-03"), Reason: "no completed fetch covers this period"}},
+			EarliestDate: new("2030-01-01"), LatestDate: new("2030-03-01"), TransactionCount: 12,
+			ReconciliationState: "reconciled", ReconciledThrough: new("2030-03-01"),
+			Gaps: []Gap{{From: new("2030-02-01"), To: new("2030-02-03"), Reason: "no completed fetch covers this period"}},
 		}},
-		Sources: []SyncSource{{Source: "monzo", ConsentState: sp("lost"), EndReason: sp("access_denied"),
-			LastRunOutcome: sp("failed"), LastRunErrorCategory: sp("consent_lost"),
+		Sources: []SyncSource{{Source: "monzo", ConsentState: new("lost"), EndReason: new("access_denied"),
+			LastRunOutcome: new("failed"), LastRunErrorCategory: new("consent_lost"),
 			LastImportAt: &map[string]*string{"statement": nil}}},
 	}
 	sampleTxns = []Transaction{
 		{ID: "11111111-1111-1111-1111-111111111111", AccountSlug: "current", TxnDate: "2030-03-01", AmountMinor: -450,
-			Currency: "GBP", Status: "settled", Description: "Coffee", MerchantName: sp("Beans")},
+			Currency: "GBP", Status: "settled", Description: "Coffee", MerchantName: new("Beans")},
 		{ID: "22222222-2222-2222-2222-222222222222", AccountSlug: "current", TxnDate: "2030-02-28", AmountMinor: 1000,
 			Currency: "EUR", Status: "settled", Description: "Refund"},
 	}
 	sampleGroups = []SummaryGroup{{Key: "2030-03", Currency: "GBP", TotalMinor: 450, Count: 1}}
-	sampleRels   = []Relation{{Schema: "agent", Name: "transactions", Kind: "view", Comment: sp("one row per transaction"),
+	sampleRels   = []Relation{{Schema: "agent", Name: "transactions", Kind: "view", Comment: new("one row per transaction"),
 		Columns: []Column{{Name: "id", Type: "uuid", Nullable: false}}}}
 	sampleResult = Result{Columns: []string{"n"}, Rows: [][]any{{1}, {2}}, Elapsed: 7 * time.Millisecond}
 
 	samplePortfolio = []PortfolioAccount{{AccountSlug: "fid-sipp-1234", Provider: "fidelity", AsOf: "2030-03-01", TotalMinor: 1000,
 		Currency: "GBP", ReconciliationState: "reconciled",
-		Holdings: []Holding{{Instrument: "Example Fund", Units: sp("1.5"), Currency: "GBP"}}}}
+		Holdings: []Holding{{Instrument: "Example Fund", Units: new("1.5"), Currency: "GBP"}}}}
 	sampleRecurring = RecurringData{
 		Series: []RecurringSeries{{SeriesKey: "dd:made-up", PayeeID: "n:gym co", PayeeName: "Gym Co", Evidence: "mandate",
 			Cadence: "monthly", AmountKind: "fixed", Occurrences: 5, FirstDate: "2030-01-01", LastDate: "2030-05-01",
@@ -231,13 +229,13 @@ var (
 		Upcoming:   []UpcomingPayment{{Date: "2030-04-01", PayeeName: "Gym Co", AmountMinor: 3000, Currency: "GBP", Source: "inferred"}},
 	}
 	sampleProfile = FinanceProfileData{
-		Span:      ProfileSpan{FirstDate: sp("2030-01-01"), LastDate: sp("2030-05-01")},
+		Span:      ProfileSpan{FirstDate: new("2030-01-01"), LastDate: new("2030-05-01")},
 		Accounts:  []ProfileAccount{{Slug: "current", Source: "monzo", Scope: "personal", ScopeSource: "default"}},
 		TopPayees: []ProfilePayee{{PayeeID: "n:gym co", PayeeName: "Gym Co", Currency: "GBP", SpendingMinor: 15000}},
 	}
 	samplePension = PensionSummaryData{
 		TaxYears: []TaxYearFlows{{AccountSlug: "fid-sipp-1234", TaxYear: "2030-31", Currency: "GBP", PaidInMinor: 100, IncomeMinor: 45, CorporateActionsMinor: 67}},
-		Returns:  []InvestmentReturn{{AccountSlug: "fid-sipp-1234", IntervalKind: "no_statement", NullReason: sp("statement_missing"), Currency: "GBP"}},
+		Returns:  []InvestmentReturn{{AccountSlug: "fid-sipp-1234", IntervalKind: "no_statement", NullReason: new("statement_missing"), Currency: "GBP"}},
 		Missing:  []MissingData{{AccountSlug: "fid-sipp-1234", Reason: "statement_missing"}},
 	}
 )
@@ -1125,7 +1123,7 @@ func TestNothingFromTheCallReachesSpansOrMetrics(t *testing.T) {
 	f := &fakeReader{
 		search: func(context.Context, SearchParams) ([]Transaction, bool, error) {
 			return []Transaction{{ID: "CANARY-ROW-ID", AccountSlug: "current", TxnDate: "2030-01-01", Currency: "GBP",
-				Status: "settled", Description: "CANARY-ROW-DESCRIPTION", Counterparty: sp("CANARY-ROW-PAYEE")}}, false, nil
+				Status: "settled", Description: "CANARY-ROW-DESCRIPTION", Counterparty: new("CANARY-ROW-PAYEE")}}, false, nil
 		},
 		summary: func(context.Context, SummaryParams) ([]SummaryGroup, bool, error) {
 			return []SummaryGroup{{Key: "CANARY-ROW-MERCHANT", Currency: "GBP", TotalMinor: 1, Count: 1}}, false, nil
@@ -1134,7 +1132,7 @@ func TestNothingFromTheCallReachesSpansOrMetrics(t *testing.T) {
 			return Result{Columns: []string{"x"}, Rows: [][]any{{"CANARY-ROW-VALUE"}}}, nil
 		},
 		describe: func(context.Context, string) ([]Relation, error) {
-			return []Relation{{Schema: "agent", Name: "CANARY-ROW-RELATION", Kind: "view", Comment: sp("CANARY-ROW-COMMENT")}}, nil
+			return []Relation{{Schema: "agent", Name: "CANARY-ROW-RELATION", Kind: "view", Comment: new("CANARY-ROW-COMMENT")}}, nil
 		},
 		overview: func(context.Context) (Overview, error) {
 			return Overview{Accounts: []Account{{AccountSlug: "CANARY-ROW-SLUG", Currency: "GBP"}}}, nil
