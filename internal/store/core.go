@@ -886,6 +886,36 @@ func (c Core) ListStatements(ctx context.Context, accountID uuid.UUID) ([]Statem
 	return out, nil
 }
 
+// StatementBalance is one balance_snapshot row recorded for an imported statement, in ordinal
+// order.
+type StatementBalance struct {
+	RawSeq       int64
+	OnDate       time.Time // a date
+	BalanceMinor int64
+}
+
+// StatementBalances returns the balance snapshots recorded for each of the account's imported
+// statements, ordered by raw_seq and ordinal.
+func (c Core) StatementBalances(ctx context.Context, accountID uuid.UUID) ([]StatementBalance, error) {
+	rows, err := c.q.Query(ctx, c.sql(`SELECT b.raw_seq, b.on_date, b.balance_minor
+		FROM core.balance_snapshot b
+		JOIN core.statement s ON s.account_id = b.account_id AND s.raw_seq = b.raw_seq
+		WHERE b.account_id = $1 AND b.on_date IS NOT NULL
+		ORDER BY b.raw_seq, b.ordinal`), accountID)
+	if err != nil {
+		return nil, fmt.Errorf("store: statement balances: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (StatementBalance, error) {
+		var b StatementBalance
+		err := r.Scan(&b.RawSeq, &b.OnDate, &b.BalanceMinor)
+		return b, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: statement balances: %w", err)
+	}
+	return out, nil
+}
+
 // ListFileGaps returns the account's file gaps in raw_seq order.
 func (c Core) ListFileGaps(ctx context.Context, accountID uuid.UUID) ([]FileGap, error) {
 	rows, err := c.q.Query(ctx, c.sql(`SELECT account_id, after_date, before_date, diff_minor, raw_seq, accepted_reason

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -493,8 +494,13 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 		csvRow{"2030-01-03", "DEB", -500, "MADE UP TYPO"},
 		csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
 	)
+	origCycle := csvFile(10000,
+		csvRow{"2030-01-05", "FPI", 3000, "MADE UP REFUND TYPO"},
+		csvRow{"2030-01-05", "DEB", -3000, "MADE UP SHOP TYPO"},
+	)
 	cases := []struct {
 		name        string
+		orig        []byte
 		corrected   []byte
 		wantBreaks  int
 		wantFailed  time.Time
@@ -503,6 +509,7 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 	}{
 		{
 			name: "description changed",
+			orig: orig,
 			corrected: csvFile(10000,
 				csvRow{"2030-01-03", "DEB", -500, "MADE UP FIXED"},
 				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
@@ -514,6 +521,7 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 		},
 		{
 			name: "amount and running balance changed",
+			orig: orig,
 			corrected: csvFile(10000,
 				csvRow{"2030-01-03", "DEB", -600, "MADE UP TYPO"},
 				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
@@ -525,6 +533,7 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 		},
 		{
 			name: "opening balance shifted",
+			orig: orig,
 			corrected: csvFile(20000,
 				csvRow{"2030-01-03", "DEB", -500, "MADE UP TYPO"},
 				csvRow{"2030-01-10", "DEB", -1000, "MADE UP OTHER"},
@@ -532,6 +541,18 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 			wantBreaks:  2,
 			wantFailed:  date("2030-01-03"),
 			wantThrough: date("2030-01-02"),
+		},
+		{
+			name: "balanced cycle descriptions changed",
+			orig: origCycle,
+			corrected: csvFile(10000,
+				csvRow{"2030-01-05", "FPI", 3000, "MADE UP REFUND FIXED"},
+				csvRow{"2030-01-05", "DEB", -3000, "MADE UP SHOP FIXED"},
+			),
+			wantBreaks:  1,
+			wantFailed:  date("2030-01-05"),
+			wantThrough: date("2030-01-04"),
+			wantDiff:    new(int64(0)),
 		},
 	}
 
@@ -566,10 +587,54 @@ func TestOverlappingCorrectedCSVStatementsFailReconciliationInEitherOrder(t *tes
 				return r
 			}
 			var forward, backward store.Reconciliation
-			t.Run("original then corrected", func(t *testing.T) { forward = runOrder(t, [][]byte{orig, tc.corrected}) })
-			t.Run("corrected then original", func(t *testing.T) { backward = runOrder(t, [][]byte{tc.corrected, orig}) })
+			t.Run("original then corrected", func(t *testing.T) { forward = runOrder(t, [][]byte{tc.orig, tc.corrected}) })
+			t.Run("corrected then original", func(t *testing.T) { backward = runOrder(t, [][]byte{tc.corrected, tc.orig}) })
 			if !t.Failed() {
 				assertReconOrderEqual(t, forward, backward)
+			}
+		})
+	}
+}
+
+// Same-day split CSV fragments (100->200->150->50) followed by a next-day CSV opening at 50 must
+// reconcile with zero gaps in every import order.
+func TestSameDaySplitCSVFragmentsReconcileInAllOrders(t *testing.T) {
+	t.Parallel()
+	f1 := csvFile(100, csvRow{"2030-01-10", "FPI", 100, "MADE UP MORNING"})
+	f2 := csvFile(200, csvRow{"2030-01-10", "DEB", -50, "MADE UP MIDDAY"})
+	f3 := csvFile(150, csvRow{"2030-01-10", "DEB", -100, "MADE UP EVENING"})
+	next := csvFile(50, csvRow{"2030-01-11", "DEB", -30, "MADE UP NEXT"})
+
+	frags := [][]byte{f1, f2, f3}
+	perms := [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
+	for _, p := range perms {
+		t.Run(fmt.Sprintf("perm_%d%d%d", p[0], p[1], p[2]), func(t *testing.T) {
+			e := newEnv(t)
+			e.addFileAccount("bank-current")
+			for _, idx := range p {
+				e.importFile("bank-current", "manual-csv", frags[idx])
+				if st := e.catchUp(); st.FilesRejected != 0 {
+					t.Fatalf("unexpected rejection: %+v", st)
+				}
+			}
+			e.importFile("bank-current", "manual-csv", next)
+			if st := e.catchUp(); st.FilesRejected != 0 {
+				t.Fatalf("unexpected rejection: %+v", st)
+			}
+			if g := e.gaps("bank-current"); len(g) != 0 {
+				t.Fatalf("spurious gaps: %+v", g)
+			}
+			if s := e.coverageState("bank-current"); s != "reconciled" {
+				t.Fatalf("coverage state %q, want reconciled", s)
+			}
+			accID := wantAccountID(ledger.SourceManual, "bank-current")
+			r := e.recon(accID)
+			if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
+				!sameDay(r.ReconciledThrough, date("2030-01-11")) {
+				t.Fatalf("reconciliation %+v", r)
+			}
+			if diffs := e.renormalise(true); len(diffs) != 0 {
+				t.Fatalf("rebuild differs: %+v", diffs)
 			}
 		})
 	}

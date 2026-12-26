@@ -109,23 +109,24 @@ func (a *applier) importFile(ctx context.Context, f *store.ImportFile) error {
 // recomputeContinuity rebuilds the account's file gaps and file reconciliation state from all of
 // its statements and live transactions.
 //
-// Statements are walked in deterministic order (first date ascending, last date descending,
-// exact period before row-dated, opening and closing balances ascending, then raw seq), keeping
-// reach: the last date covered so far, the balance on it, and whether a statement ending there
-// has an exact (printed) period. A statement starting after reach does not overlap what came
-// before; a gap is recorded between the two when its opening balance differs from reach's
-// balance, or when both it and reach have exact periods and its first date is later than the
-// day after reach's date, so that a skipped month whose money in equals its money out is still
+// Statements are ordered deterministically (first date ascending, last date descending, exact
+// period before row-dated, opening and closing balances ascending, then raw seq) and grouped into
+// date-overlapping clusters whose opening and closing balances are resolved from the complete
+// balance path across any same-day fragments. A cluster starting after reach does not overlap
+// what came before; a gap is recorded between the two when its opening balance differs from
+// reach's balance, or when both it and reach have exact periods and its first date is later than
+// the day after reach's date, so that a skipped month whose money in equals its money out is still
 // found, with a difference of 0 (after_date reach's date, before_date its first date, diff
 // opening minus reach's balance, raw_seq its own). Statements split by a gap form separate
 // contiguous chains.
 //
-// Each contiguous chain is then checked against the account's live transactions (up to ended_on
-// when set): every day's rows must form a connected balance path from the previous balance to
-// their closing balance, no single day may combine rows from different import formats, and every
+// Each contiguous chain is then checked against the account's live transactions and per-statement
+// balance snapshots (up to ended_on when set): every day's rows must form a connected balance
+// path from the previous balance to their closing balance, no single day may combine rows from
+// different import formats or duplicate a balanced cycle across overlapping statements, and every
 // statement's opening and closing balances must agree with the chain's balances. Overlapping
 // statements that duplicate entries (for example two formats covering the same days, or a
-// hand-corrected CSV whose edited row changed its key) or contradict each other therefore fail
+// hand-corrected CSV whose edited rows changed their keys) or contradict each other therefore fail
 // reconciliation visibly with failed_on naming the earliest failing day, regardless of import
 // order.
 //
@@ -180,7 +181,11 @@ func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at
 	if acc.EndedOn != nil {
 		rows = slices.DeleteFunc(rows, func(r store.DayRow) bool { return r.TxnDate.After(*acc.EndedOn) })
 	}
-	txBreaks := checkFileChains(chains, rows, acc.EndedOn)
+	stmtBals, err := a.core.StatementBalances(ctx, acc.ID)
+	if err != nil {
+		return err
+	}
+	txBreaks := checkFileChains(chains, rows, acc.EndedOn, indexStatementBalances(stmtBals))
 
 	open := slices.DeleteFunc(slices.Clone(gaps), func(g store.FileGap) bool { return g.AcceptedReason != nil })
 	var diff int64
@@ -248,7 +253,27 @@ func (a *applier) acceptGaps(ctx context.Context, acc store.Account, gaps []stor
 type stmtChain struct {
 	firstDate time.Time
 	lastDate  time.Time
+	openMinor int64
 	stmts     []store.Statement
+}
+
+type dateCluster struct {
+	firstDate       time.Time
+	lastDate        time.Time
+	stmts           []store.Statement
+	openMinor       int64
+	closeMinor      int64
+	openExact       bool
+	closeExact      bool
+	isCircuit       bool
+	circuitVertices map[int64]bool
+}
+
+type stmtTrail struct {
+	open      int64
+	close     int64
+	isCircuit bool
+	vertices  map[int64]bool
 }
 
 // orderStatements returns a copy of stmts sorted deterministically without relying on RawSeq to
@@ -282,47 +307,218 @@ func continuity(stmts []store.Statement) ([]store.FileGap, time.Time) {
 	return gaps, through
 }
 
-// statementChains walks ordered non-empty statements and returns the gaps in walk order, the
-// last date reached, and the contiguous chains split at each gap.
+// statementChains partitions ordered non-empty statements into date-overlapping clusters, resolves
+// each cluster's opening and closing balance (following the complete balance path across same-day
+// fragments), and returns the gaps in walk order, the last date reached, and the contiguous chains
+// split at each gap.
 func statementChains(stmts []store.Statement) ([]store.FileGap, time.Time, []stmtChain) {
+	var clusters []dateCluster
+	for _, s := range stmts {
+		if len(clusters) == 0 || s.FirstDate.After(clusters[len(clusters)-1].lastDate) {
+			clusters = append(clusters, dateCluster{
+				firstDate: s.FirstDate,
+				lastDate:  s.LastDate,
+				stmts:     []store.Statement{s},
+			})
+			continue
+		}
+		c := &clusters[len(clusters)-1]
+		c.stmts = append(c.stmts, s)
+		if s.LastDate.After(c.lastDate) {
+			c.lastDate = s.LastDate
+		}
+	}
+	for i := range clusters {
+		resolveCluster(&clusters[i])
+	}
+	// If a single-day cluster forms an Eulerian circuit (any vertex is a valid start=end), hint
+	// its balance from the next cluster when present; the forward walk still prefers the preceding
+	// cluster's closing balance if it is in the circuit.
+	for i := len(clusters) - 2; i >= 0; i-- {
+		c := &clusters[i]
+		if c.isCircuit && c.circuitVertices[clusters[i+1].openMinor] {
+			c.openMinor = clusters[i+1].openMinor
+			c.closeMinor = clusters[i+1].openMinor
+		}
+	}
+
 	var gaps []store.FileGap
 	var chains []stmtChain
 	var reachDate time.Time
 	var reachBalance int64
 	var reachExact bool
-	for i, s := range stmts {
-		switch {
-		case i == 0:
-			reachDate, reachBalance, reachExact = s.LastDate, s.ClosingMinor, s.ExactPeriod
-			chains = append(chains, stmtChain{firstDate: s.FirstDate, lastDate: s.LastDate, stmts: []store.Statement{s}})
-		case s.FirstDate.After(reachDate):
-			apart := s.ExactPeriod && reachExact && s.FirstDate.After(reachDate.AddDate(0, 0, 1))
-			if s.OpeningMinor != reachBalance || apart {
-				gaps = append(gaps, store.FileGap{AccountID: s.AccountID, AfterDate: reachDate, BeforeDate: s.FirstDate,
-					DiffMinor: s.OpeningMinor - reachBalance, RawSeq: s.RawSeq})
-				chains = append(chains, stmtChain{firstDate: s.FirstDate, lastDate: s.LastDate, stmts: []store.Statement{s}})
-			} else {
-				cur := &chains[len(chains)-1]
-				cur.stmts = append(cur.stmts, s)
-				cur.lastDate = s.LastDate
-			}
-			reachDate, reachBalance, reachExact = s.LastDate, s.ClosingMinor, s.ExactPeriod
-		default:
+	for i := range clusters {
+		c := &clusters[i]
+		if i == 0 {
+			reachDate, reachBalance, reachExact = c.lastDate, c.closeMinor, c.closeExact
+			chains = append(chains, stmtChain{
+				firstDate: c.firstDate,
+				lastDate:  c.lastDate,
+				openMinor: c.openMinor,
+				stmts:     slices.Clone(c.stmts),
+			})
+			continue
+		}
+		if c.isCircuit && c.circuitVertices[reachBalance] {
+			c.openMinor = reachBalance
+			c.closeMinor = reachBalance
+		}
+		apart := c.openExact && reachExact && c.firstDate.After(reachDate.AddDate(0, 0, 1))
+		if c.openMinor != reachBalance || apart {
+			gaps = append(gaps, store.FileGap{
+				AccountID:  c.stmts[0].AccountID,
+				AfterDate:  reachDate,
+				BeforeDate: c.firstDate,
+				DiffMinor:  c.openMinor - reachBalance,
+				RawSeq:     c.stmts[0].RawSeq,
+			})
+			chains = append(chains, stmtChain{
+				firstDate: c.firstDate,
+				lastDate:  c.lastDate,
+				openMinor: c.openMinor,
+				stmts:     slices.Clone(c.stmts),
+			})
+		} else {
 			cur := &chains[len(chains)-1]
-			cur.stmts = append(cur.stmts, s)
-			switch {
-			case s.LastDate.After(reachDate):
-				reachDate, reachBalance, reachExact = s.LastDate, s.ClosingMinor, s.ExactPeriod
-				cur.lastDate = s.LastDate
-			case s.LastDate.Equal(reachDate):
-				if s.FirstDate.Equal(reachDate) && s.OpeningMinor == reachBalance && s.ClosingMinor != reachBalance {
-					reachBalance = s.ClosingMinor
-				}
-				reachExact = reachExact || s.ExactPeriod
+			cur.stmts = append(cur.stmts, c.stmts...)
+			cur.lastDate = c.lastDate
+		}
+		reachDate, reachBalance, reachExact = c.lastDate, c.closeMinor, c.closeExact
+	}
+	return gaps, reachDate, chains
+}
+
+func resolveCluster(c *dateCluster) {
+	for _, s := range c.stmts {
+		if s.FirstDate.Equal(c.firstDate) && s.ExactPeriod {
+			c.openExact = true
+		}
+		if s.LastDate.Equal(c.lastDate) && s.ExactPeriod {
+			c.closeExact = true
+		}
+	}
+	if c.firstDate.Equal(c.lastDate) {
+		if tr, ok := resolveStmtTrail(c.stmts); ok {
+			if tr.isCircuit {
+				c.isCircuit = true
+				c.circuitVertices = tr.vertices
+				c.openMinor = c.stmts[0].OpeningMinor
+				c.closeMinor = c.stmts[0].OpeningMinor
+				return
+			}
+			c.openMinor = tr.open
+			c.closeMinor = tr.close
+			return
+		}
+		c.openMinor = c.stmts[0].OpeningMinor
+		c.closeMinor = c.stmts[0].ClosingMinor
+		return
+	}
+
+	var multiStarts, dayStarts []store.Statement
+	var multiEnds, dayEnds []store.Statement
+	for _, s := range c.stmts {
+		if s.FirstDate.Equal(c.firstDate) {
+			if s.LastDate.Equal(c.firstDate) {
+				dayStarts = append(dayStarts, s)
+			} else {
+				multiStarts = append(multiStarts, s)
+			}
+		}
+		if s.LastDate.Equal(c.lastDate) {
+			if s.FirstDate.Equal(c.lastDate) {
+				dayEnds = append(dayEnds, s)
+			} else {
+				multiEnds = append(multiEnds, s)
 			}
 		}
 	}
-	return gaps, reachDate, chains
+
+	c.openMinor = multiStarts[0].OpeningMinor
+	if len(dayStarts) > 0 {
+		if tr, ok := resolveStmtTrail(dayStarts); ok && !tr.isCircuit && tr.close == c.openMinor {
+			c.openMinor = tr.open
+		}
+	}
+	c.closeMinor = multiEnds[0].ClosingMinor
+	if len(dayEnds) > 0 {
+		if tr, ok := resolveStmtTrail(dayEnds); ok && !tr.isCircuit && tr.open == c.closeMinor {
+			c.closeMinor = tr.close
+		}
+	}
+}
+
+func resolveStmtTrail(stmts []store.Statement) (stmtTrail, bool) {
+	edges := make([][2]int64, len(stmts))
+	for i, s := range stmts {
+		edges[i] = [2]int64{s.OpeningMinor, s.ClosingMinor}
+	}
+	if tr, ok := evalStmtTrail(edges); ok {
+		return tr, true
+	}
+	seen := make(map[[2]int64]bool, len(edges))
+	dedup := make([][2]int64, 0, len(edges))
+	for _, e := range edges {
+		if !seen[e] {
+			seen[e] = true
+			dedup = append(dedup, e)
+		}
+	}
+	if len(dedup) < len(edges) {
+		return evalStmtTrail(dedup)
+	}
+	return stmtTrail{}, false
+}
+
+func evalStmtTrail(edges [][2]int64) (stmtTrail, bool) {
+	if len(edges) == 0 {
+		return stmtTrail{}, false
+	}
+	outDeg := make(map[int64]int, len(edges)+1)
+	inDeg := make(map[int64]int, len(edges)+1)
+	adj := make(map[int64][]int64, len(edges)+1)
+	for _, e := range edges {
+		outDeg[e[0]]++
+		inDeg[e[1]]++
+		adj[e[0]] = append(adj[e[0]], e[1])
+		adj[e[1]] = append(adj[e[1]], e[0])
+	}
+	visited := make(map[int64]bool, len(adj))
+	queue := []int64{edges[0][0]}
+	visited[edges[0][0]] = true
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		for _, w := range adj[u] {
+			if !visited[w] {
+				visited[w] = true
+				queue = append(queue, w)
+			}
+		}
+	}
+	if len(visited) != len(adj) {
+		return stmtTrail{}, false
+	}
+	var starts, ends []int64
+	for v := range adj {
+		switch outDeg[v] - inDeg[v] {
+		case 0:
+		case 1:
+			starts = append(starts, v)
+		case -1:
+			ends = append(ends, v)
+		default:
+			return stmtTrail{}, false
+		}
+	}
+	switch {
+	case len(starts) == 1 && len(ends) == 1:
+		return stmtTrail{open: starts[0], close: ends[0]}, true
+	case len(starts) == 0 && len(ends) == 0:
+		return stmtTrail{isCircuit: true, vertices: visited}, true
+	default:
+		return stmtTrail{}, false
+	}
 }
 
 // fileBreak is one day where stored transactions or overlapping statements fail balance checks.
@@ -356,9 +552,9 @@ func fileRowBalance(content json.RawMessage) (int64, bool) {
 }
 
 // checkFileChains validates each contiguous statement chain against live transactions (already
-// filtered to <= endedOn when endedOn is set) and returns one fileBreak per failing day in
-// ascending date order.
-func checkFileChains(chains []stmtChain, rows []store.DayRow, endedOn *time.Time) []fileBreak {
+// filtered to <= endedOn when endedOn is set) and per-statement balance snapshots, returning one
+// fileBreak per failing day in ascending date order.
+func checkFileChains(chains []stmtChain, rows []store.DayRow, endedOn *time.Time, stmtBals map[int64][]store.StatementBalance) []fileBreak {
 	used := make([]bool, len(rows))
 	var breaks []fileBreak
 	for _, ch := range chains {
@@ -373,7 +569,7 @@ func checkFileChains(chains []stmtChain, rows []store.DayRow, endedOn *time.Time
 				chainRows = append(chainRows, r)
 			}
 		}
-		breaks = append(breaks, checkOneChain(ch, chainRows, endedOn)...)
+		breaks = append(breaks, checkOneChain(ch, chainRows, endedOn, stmtBals)...)
 	}
 	for i, r := range rows {
 		if !used[i] {
@@ -381,6 +577,79 @@ func checkFileChains(chains []stmtChain, rows []store.DayRow, endedOn *time.Time
 		}
 	}
 	return dedupeBreaks(breaks)
+}
+
+func indexStatementBalances(bals []store.StatementBalance) map[int64][]store.StatementBalance {
+	if len(bals) == 0 {
+		return nil
+	}
+	out := make(map[int64][]store.StatementBalance)
+	for _, b := range bals {
+		out[b.RawSeq] = append(out[b.RawSeq], b)
+	}
+	return out
+}
+
+type stmtDaySpan struct {
+	open      int64
+	close     int64
+	rowCount  int
+	edges     [][2]int64
+	hasBefore bool
+	hasAfter  bool
+}
+
+type stmtDayIndex struct {
+	allHaveSnapshots bool
+	byDay            map[string][]stmtDaySpan
+}
+
+func dateKey(t time.Time) string { return t.Format(time.DateOnly) }
+
+func buildStmtDayIndex(ch stmtChain, days []fileDay, stmtBals map[int64][]store.StatementBalance) stmtDayIndex {
+	if len(stmtBals) == 0 {
+		return stmtDayIndex{}
+	}
+	idx := stmtDayIndex{
+		allHaveSnapshots: true,
+		byDay:            make(map[string][]stmtDaySpan, len(days)),
+	}
+	for _, s := range ch.stmts {
+		snaps := stmtBals[s.RawSeq]
+		if len(snaps) == 0 {
+			idx.allHaveSnapshots = false
+			continue
+		}
+		// importFile records one balance snapshot per statement row in chronological order plus
+		// one trailing closing snapshot; drop the trailing snapshot to recover exact row edges.
+		rowSnaps := snaps[:len(snaps)-1]
+		dayEdges := make(map[string][][2]int64)
+		prevBal := s.OpeningMinor
+		for _, snap := range rowSnaps {
+			k := dateKey(snap.OnDate)
+			dayEdges[k] = append(dayEdges[k], [2]int64{prevBal, snap.BalanceMinor})
+			prevBal = snap.BalanceMinor
+		}
+		for _, fd := range days {
+			if fd.date.Before(s.FirstDate) || fd.date.After(s.LastDate) {
+				continue
+			}
+			k := dateKey(fd.date)
+			edges := dayEdges[k]
+			span := stmtDaySpan{
+				rowCount:  len(edges),
+				edges:     edges,
+				hasBefore: s.FirstDate.Before(fd.date),
+				hasAfter:  s.LastDate.After(fd.date),
+			}
+			if len(edges) > 0 {
+				span.open = edges[0][0]
+				span.close = edges[len(edges)-1][1]
+			}
+			idx.byDay[k] = append(idx.byDay[k], span)
+		}
+	}
+	return idx
 }
 
 func groupFileDays(rows []store.DayRow) []fileDay {
@@ -405,14 +674,35 @@ func groupFileDays(rows []store.DayRow) []fileDay {
 	return days
 }
 
-func checkOneChain(ch stmtChain, rows []store.DayRow, endedOn *time.Time) []fileBreak {
+func checkOneChain(ch stmtChain, rows []store.DayRow, endedOn *time.Time, stmtBals map[int64][]store.StatementBalance) []fileBreak {
 	days := groupFileDays(rows)
 	if len(days) == 0 {
 		return checkEmptyChain(ch, endedOn)
 	}
-	initialCandidates := chainOpeningCandidates(ch)
+	dayIdx := buildStmtDayIndex(ch, days, stmtBals)
+	candidates := chainOpeningCandidates(ch)
+	var best []fileBreak
+	for i, startOpen := range candidates {
+		got := checkOneChainFrom(ch, days, startOpen, endedOn, dayIdx)
+		if len(got) == 0 {
+			return nil
+		}
+		if i == 0 || betterBreaks(got, best) {
+			best = got
+		}
+	}
+	return best
+}
+
+func betterBreaks(a, b []fileBreak) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a[0].date.After(b[0].date)
+}
+
+func checkOneChainFrom(ch stmtChain, days []fileDay, startOpen int64, endedOn *time.Time, dayIdx stmtDayIndex) []fileBreak {
 	dayClose := make([]int64, len(days))
-	var chainOpen *int64
 	var prev *int64
 	var breaks []fileBreak
 
@@ -420,7 +710,7 @@ func checkOneChain(ch stmtChain, rows []store.DayRow, endedOn *time.Time) []file
 		var openings []int64
 		switch {
 		case i == 0:
-			openings = initialCandidates
+			openings = []int64{startOpen}
 		case prev != nil:
 			openings = []int64{*prev}
 		default:
@@ -432,24 +722,143 @@ func checkOneChain(ch stmtChain, rows []store.DayRow, endedOn *time.Time) []file
 				c := o + d.sum
 				matched = &c
 				dayClose[i] = c
-				if i == 0 {
-					oCopy := o
-					chainOpen = &oCopy
-				}
 				break
 			}
 		}
 		prev = matched
 		if matched == nil {
 			breaks = append(breaks, fileBreak{date: d.date, diff: dayBreakDiff(d, openings)})
-		} else if dayHasMultipleSources(d) {
+		} else if dayHasMultipleSources(d) || dayHasStatementOverlapConflict(d, dayIdx.byDay[dateKey(d.date)], dayIdx.allHaveSnapshots) {
 			breaks = append(breaks, fileBreak{date: d.date, diff: 0})
 		}
 	}
-	if len(breaks) > 0 || chainOpen == nil {
+	if len(breaks) > 0 {
 		return breaks
 	}
-	return checkStatementBounds(ch, days, *chainOpen, dayClose, endedOn)
+	return checkStatementBounds(ch, days, startOpen, dayClose, endedOn)
+}
+
+// dayHasStatementOverlapConflict reports whether overlapping statements on d duplicated rows
+// forming a balanced cycle (or disagreed with a strictly spanning statement's row count), while
+// still allowing legitimate split same-day fragments and identical deduplicated overlaps.
+func dayHasStatementOverlapConflict(d fileDay, spans []stmtDaySpan, allHaveSnapshots bool) bool {
+	if len(spans) == 0 {
+		return false
+	}
+	liveCount := len(d.edges)
+
+	maxRows := 0
+	for _, sp := range spans {
+		if sp.hasBefore && sp.hasAfter && sp.rowCount != liveCount {
+			return true
+		}
+		if sp.rowCount > maxRows {
+			maxRows = sp.rowCount
+		}
+	}
+	if maxRows >= liveCount {
+		return false
+	}
+
+	active := make([]stmtDaySpan, 0, len(spans))
+	allPrefix := true
+	allSuffix := true
+	for _, sp := range spans {
+		if sp.rowCount == 0 {
+			continue
+		}
+		active = append(active, sp)
+		if !sp.hasBefore {
+			allPrefix = false
+		}
+		if !sp.hasAfter {
+			allSuffix = false
+		}
+	}
+	if len(active) < 2 {
+		return allHaveSnapshots
+	}
+	if allPrefix || allSuffix {
+		return true
+	}
+
+	// Two statements that both traverse a cycle through the same balance on this day cannot be
+	// disjoint sequential fragments when live rows exceed every single statement's row count.
+	cycleStmts := make(map[int64]int)
+	maxStmtEdge := make(map[[2]int64]int)
+	for _, sp := range active {
+		visitedBal := make(map[int64]int, len(sp.edges)+1)
+		visitedBal[sp.open] = 1
+		edgeCount := make(map[[2]int64]int, len(sp.edges))
+		for _, e := range sp.edges {
+			visitedBal[e[1]]++
+			edgeCount[e]++
+		}
+		for bal, n := range visitedBal {
+			if n >= 2 {
+				cycleStmts[bal]++
+				if cycleStmts[bal] >= 2 {
+					return true
+				}
+			}
+		}
+		for e, n := range edgeCount {
+			if n > maxStmtEdge[e] {
+				maxStmtEdge[e] = n
+			}
+		}
+	}
+
+	// Excess live edges beyond any single statement's count forming a directed cycle indicate a
+	// duplicated zero-sum cycle (for example editing both descriptions of a credit/debit pair).
+	liveEdge := make(map[[2]int64]int, len(d.edges))
+	for _, e := range d.edges {
+		liveEdge[[2]int64{e.before, e.after}]++
+	}
+	var excess [][2]int64
+	for e, n := range liveEdge {
+		if n > maxStmtEdge[e] {
+			excess = append(excess, e)
+		}
+	}
+	return hasDirectedCycle(excess)
+}
+
+func hasDirectedCycle(edges [][2]int64) bool {
+	if len(edges) == 0 {
+		return false
+	}
+	inDeg := make(map[int64]int, len(edges)*2)
+	adj := make(map[int64][]int64, len(edges)*2)
+	for _, e := range edges {
+		if e[0] == e[1] {
+			return true
+		}
+		if _, ok := inDeg[e[0]]; !ok {
+			inDeg[e[0]] = 0
+		}
+		inDeg[e[1]]++
+		adj[e[0]] = append(adj[e[0]], e[1])
+	}
+	queue := make([]int64, 0, len(inDeg))
+	for v, deg := range inDeg {
+		if deg == 0 {
+			queue = append(queue, v)
+		}
+	}
+	visited := 0
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, w := range adj[u] {
+			inDeg[w]--
+			if inDeg[w] == 0 {
+				queue = append(queue, w)
+			}
+		}
+	}
+	return visited < len(inDeg)
 }
 
 func checkEmptyChain(ch stmtChain, endedOn *time.Time) []fileBreak {
@@ -468,14 +877,15 @@ func checkEmptyChain(ch stmtChain, endedOn *time.Time) []fileBreak {
 }
 
 func chainOpeningCandidates(ch stmtChain) []int64 {
-	var out []int64
+	out := []int64{ch.openMinor}
+	var rest []int64
 	for _, s := range ch.stmts {
-		if s.FirstDate.Equal(ch.firstDate) {
-			out = append(out, s.OpeningMinor)
+		if s.FirstDate.Equal(ch.firstDate) && s.OpeningMinor != ch.openMinor {
+			rest = append(rest, s.OpeningMinor)
 		}
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	slices.Sort(rest)
+	return append(out, slices.Compact(rest)...)
 }
 
 func distinctSortedBefores(d fileDay) []int64 {
@@ -622,7 +1032,8 @@ func checkStatementBounds(ch stmtChain, days []fileDay, chainOpen int64, dayClos
 			wantAfter := balAfter(s.LastDate)
 			if s.ClosingMinor != wantAfter {
 				d := dayAt(s.LastDate)
-				if d == nil || !slices.ContainsFunc(d.edges, func(e fileEdge) bool { return e.after == s.ClosingMinor }) {
+				if d == nil || (s.ClosingMinor != balBefore(s.LastDate) &&
+					!slices.ContainsFunc(d.edges, func(e fileEdge) bool { return e.after == s.ClosingMinor })) {
 					breaks = append(breaks, fileBreak{date: s.LastDate, diff: s.ClosingMinor - wantAfter})
 				}
 			}

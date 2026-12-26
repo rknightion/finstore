@@ -46,6 +46,29 @@ func makeStmt(accID uuid.UUID, seq int64, first, last string, open, closeBal int
 	}
 }
 
+// stmtSnaps builds the balance_snapshot slice importFile records for s: one snapshot per row plus
+// the trailing closing snapshot.
+func stmtSnaps(s store.Statement, rows ...store.DayRow) []store.StatementBalance {
+	out := make([]store.StatementBalance, 0, len(rows)+1)
+	for _, r := range rows {
+		bal, ok := fileRowBalance(r.Content)
+		if !ok {
+			panic("fileRow missing balance")
+		}
+		out = append(out, store.StatementBalance{
+			RawSeq:       s.RawSeq,
+			OnDate:       r.TxnDate,
+			BalanceMinor: bal,
+		})
+	}
+	out = append(out, store.StatementBalance{
+		RawSeq:       s.RawSeq,
+		OnDate:       s.LastDate,
+		BalanceMinor: s.ClosingMinor,
+	})
+	return out
+}
+
 func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 	accID := uuid.MustParse("11111111-1111-5111-8111-111111111111")
 	const pdfSrc = "import:halifax-pdf"
@@ -68,13 +91,13 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 			fileRow("2030-02-05", -1000, 49000, csvSrc),
 		}
 		_, _, chainsA := statementChains(orderStatements([]store.Statement{s1, s2}))
-		breaksA := checkFileChains(chainsA, rows, nil)
+		breaksA := checkFileChains(chainsA, rows, nil, nil)
 		s1b, s2b := s1, s2
 		s1b.RawSeq, s2b.RawSeq = 2, 1
 		_, _, chainsB := statementChains(orderStatements([]store.Statement{s2b, s1b}))
 		rowsB := slices.Clone(rows)
 		rowsB[1], rowsB[2] = rowsB[2], rowsB[1]
-		breaksB := checkFileChains(chainsB, rowsB, nil)
+		breaksB := checkFileChains(chainsB, rowsB, nil, nil)
 
 		if len(breaksA) != 1 || !breaksA[0].date.Equal(day("2030-01-20")) || breaksA[0].diff != 2000 {
 			t.Fatalf("breaksA = %+v, want [{2030-01-20 2000}]", breaksA)
@@ -94,7 +117,7 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 			fileRow("2030-01-05", -3000, 50000, csvSrc),
 		}
 		_, _, chains := statementChains(orderStatements([]store.Statement{s1, s2}))
-		breaks := checkFileChains(chains, rows, nil)
+		breaks := checkFileChains(chains, rows, nil, nil)
 		if len(breaks) != 1 || !breaks[0].date.Equal(day("2030-01-05")) || breaks[0].diff != 0 {
 			t.Fatalf("breaks = %+v, want [{2030-01-05 0}]", breaks)
 		}
@@ -112,12 +135,12 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 			fileRow("2030-01-20", -400, 8000, csvSrc),
 		}
 		gapsA, _, chainsA := statementChains(orderStatements([]store.Statement{sOrig, sEdit, sNext}))
-		breaksA := checkFileChains(chainsA, rows, nil)
+		breaksA := checkFileChains(chainsA, rows, nil, nil)
 
 		sOrigB, sEditB := sOrig, sEdit
 		sOrigB.RawSeq, sEditB.RawSeq = 2, 1
 		gapsB, _, chainsB := statementChains(orderStatements([]store.Statement{sEditB, sOrigB, sNext}))
-		breaksB := checkFileChains(chainsB, rows, nil)
+		breaksB := checkFileChains(chainsB, rows, nil, nil)
 
 		if len(gapsA) != len(gapsB) {
 			t.Fatalf("gaps depend on raw_seq order: %+v vs %+v", gapsA, gapsB)
@@ -139,7 +162,7 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 			fileRow("2030-01-03", -200, 9700, csvSrc),
 		}
 		_, _, chains := statementChains(orderStatements([]store.Statement{s}))
-		breaks := checkFileChains(chains, rows, nil)
+		breaks := checkFileChains(chains, rows, nil, nil)
 		if len(breaks) != 1 || !breaks[0].date.Equal(day("2030-01-03")) {
 			t.Fatalf("disconnected loop was not caught: %+v", breaks)
 		}
@@ -149,31 +172,268 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 		// S1 covers morning of Jan 10 (10000 -> 9000), S2 covers afternoon of Jan 10 to Jan 20 (9000 -> 7000).
 		s1 := makeStmt(accID, 1, "2030-01-10", "2030-01-10", 10000, 9000, false)
 		s2 := makeStmt(accID, 2, "2030-01-10", "2030-01-20", 9000, 7000, false)
-		rows := []store.DayRow{
-			fileRow("2030-01-10", -1000, 9000, csvSrc),
-			fileRow("2030-01-10", -1500, 7500, csvSrc),
-			fileRow("2030-01-20", -500, 7000, csvSrc),
+		r1 := fileRow("2030-01-10", -1000, 9000, csvSrc)
+		r2 := fileRow("2030-01-10", -1500, 7500, csvSrc)
+		r3 := fileRow("2030-01-20", -500, 7000, csvSrc)
+		rows := []store.DayRow{r1, r2, r3}
+		snaps := map[int64][]store.StatementBalance{
+			s1.RawSeq: stmtSnaps(s1, r1),
+			s2.RawSeq: stmtSnaps(s2, r2, r3),
 		}
 		gaps, _, chains := statementChains(orderStatements([]store.Statement{s1, s2}))
 		if len(gaps) != 0 {
 			t.Fatalf("unexpected gaps: %+v", gaps)
 		}
-		if breaks := checkFileChains(chains, rows, nil); len(breaks) != 0 {
+		if breaks := checkFileChains(chains, rows, nil, snaps); len(breaks) != 0 {
 			t.Fatalf("same-day split failed: %+v", breaks)
 		}
 
 		// Part-month PDF ends mid-day on Jan 20; full-month PDF has another row later on Jan 20.
 		part := makeStmt(accID, 1, "2030-01-01", "2030-01-20", 40000, 50000, true)
 		full := makeStmt(accID, 2, "2030-01-01", "2030-01-31", 40000, 49200, true)
-		pdfRows := []store.DayRow{
-			fileRow("2030-01-03", 12000, 52000, pdfSrc),
-			fileRow("2030-01-20", -2000, 50000, pdfSrc),
-			fileRow("2030-01-20", -300, 49700, pdfSrc),
-			fileRow("2030-01-28", -500, 49200, pdfSrc),
+		p1 := fileRow("2030-01-03", 12000, 52000, pdfSrc)
+		p2 := fileRow("2030-01-20", -2000, 50000, pdfSrc)
+		p3 := fileRow("2030-01-20", -300, 49700, pdfSrc)
+		p4 := fileRow("2030-01-28", -500, 49200, pdfSrc)
+		pdfRows := []store.DayRow{p1, p2, p3, p4}
+		pdfSnaps := map[int64][]store.StatementBalance{
+			part.RawSeq: stmtSnaps(part, p1, p2),
+			full.RawSeq: stmtSnaps(full, p1, p2, p3, p4),
 		}
 		_, _, pdfChains := statementChains(orderStatements([]store.Statement{part, full}))
-		if breaks := checkFileChains(pdfChains, pdfRows, nil); len(breaks) != 0 {
+		if breaks := checkFileChains(pdfChains, pdfRows, nil, pdfSnaps); len(breaks) != 0 {
 			t.Fatalf("mid-day part-month cutoff failed: %+v", breaks)
+		}
+	})
+
+	t.Run("same-day non-monotonic fragments resolve terminal balance in all orders", func(t *testing.T) {
+		// 100 -> 200 -> 150 -> 50 split across three same-day CSVs, followed by 50 -> 20 next day.
+		f1 := makeStmt(accID, 1, "2030-01-10", "2030-01-10", 100, 200, false)
+		f2 := makeStmt(accID, 2, "2030-01-10", "2030-01-10", 200, 150, false)
+		f3 := makeStmt(accID, 3, "2030-01-10", "2030-01-10", 150, 50, false)
+		next := makeStmt(accID, 4, "2030-01-11", "2030-01-11", 50, 20, false)
+		r1 := fileRow("2030-01-10", 100, 200, csvSrc)
+		r2 := fileRow("2030-01-10", -50, 150, csvSrc)
+		r3 := fileRow("2030-01-10", -100, 50, csvSrc)
+		r4 := fileRow("2030-01-11", -30, 20, csvSrc)
+		rows := []store.DayRow{r1, r2, r3, r4}
+
+		perms := [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
+		base := []store.Statement{f1, f2, f3}
+		baseRows := []store.DayRow{r1, r2, r3}
+		for _, p := range perms {
+			s := make([]store.Statement, 0, 4)
+			snaps := make(map[int64][]store.StatementBalance, 4)
+			for i, idx := range p {
+				st := base[idx]
+				st.RawSeq = int64(i + 1)
+				s = append(s, st)
+				snaps[st.RawSeq] = stmtSnaps(st, baseRows[idx])
+			}
+			n := next
+			n.RawSeq = 4
+			s = append(s, n)
+			snaps[n.RawSeq] = stmtSnaps(n, r4)
+
+			gaps, through, chains := statementChains(orderStatements(s))
+			if len(gaps) != 0 {
+				t.Fatalf("perm %v produced spurious gaps: %+v", p, gaps)
+			}
+			if !through.Equal(day("2030-01-11")) {
+				t.Fatalf("perm %v through = %s, want 2030-01-11", p, through.Format(time.DateOnly))
+			}
+			if breaks := checkFileChains(chains, rows, nil, snaps); len(breaks) != 0 {
+				t.Fatalf("perm %v produced breaks: %+v", p, breaks)
+			}
+		}
+
+		// Decreasing fragments (200->100->50->20) between prior day (500->200) and next day (20->0).
+		prev := makeStmt(accID, 1, "2030-01-09", "2030-01-09", 500, 200, false)
+		d1 := makeStmt(accID, 2, "2030-01-10", "2030-01-10", 200, 100, false)
+		d2 := makeStmt(accID, 3, "2030-01-10", "2030-01-10", 100, 50, false)
+		d3 := makeStmt(accID, 4, "2030-01-10", "2030-01-10", 50, 20, false)
+		after := makeStmt(accID, 5, "2030-01-11", "2030-01-11", 20, 0, false)
+		dr0 := fileRow("2030-01-09", -300, 200, csvSrc)
+		dr1 := fileRow("2030-01-10", -100, 100, csvSrc)
+		dr2 := fileRow("2030-01-10", -50, 50, csvSrc)
+		dr3 := fileRow("2030-01-10", -30, 20, csvSrc)
+		dr4 := fileRow("2030-01-11", -20, 0, csvSrc)
+		dSnaps := map[int64][]store.StatementBalance{
+			prev.RawSeq:  stmtSnaps(prev, dr0),
+			d1.RawSeq:    stmtSnaps(d1, dr1),
+			d2.RawSeq:    stmtSnaps(d2, dr2),
+			d3.RawSeq:    stmtSnaps(d3, dr3),
+			after.RawSeq: stmtSnaps(after, dr4),
+		}
+		gaps, _, chains := statementChains(orderStatements([]store.Statement{after, d3, prev, d1, d2}))
+		if len(gaps) != 0 {
+			t.Fatalf("decreasing fragments produced gaps: %+v", gaps)
+		}
+		if breaks := checkFileChains(chains, []store.DayRow{dr0, dr1, dr2, dr3, dr4}, nil, dSnaps); len(breaks) != 0 {
+			t.Fatalf("decreasing fragments produced breaks: %+v", breaks)
+		}
+
+		// Multi-day statement ending at 100 on Jan 10 (both with a morning row on Jan 10 and
+		// as an exact-period part-month ending before Jan 10's rows) followed by 100->200->150->50
+		// on Jan 10 and 50->20 on Jan 11.
+		m0 := makeStmt(accID, 10, "2030-01-08", "2030-01-10", 500, 100, false)
+		mr0 := fileRow("2030-01-08", -300, 200, csvSrc)
+		mr1 := fileRow("2030-01-10", -100, 100, csvSrc)
+		mSnaps := map[int64][]store.StatementBalance{
+			m0.RawSeq:   stmtSnaps(m0, mr0, mr1),
+			f1.RawSeq:   stmtSnaps(f1, r1),
+			f2.RawSeq:   stmtSnaps(f2, r2),
+			f3.RawSeq:   stmtSnaps(f3, r3),
+			next.RawSeq: stmtSnaps(next, r4),
+		}
+		gaps, _, chains = statementChains(orderStatements([]store.Statement{f3, next, f1, m0, f2}))
+		if len(gaps) != 0 {
+			t.Fatalf("multi-day + same-day fragments produced gaps: %+v", gaps)
+		}
+		if breaks := checkFileChains(chains, []store.DayRow{mr0, mr1, r1, r2, r3, r4}, nil, mSnaps); len(breaks) != 0 {
+			t.Fatalf("multi-day + same-day fragments produced breaks: %+v", breaks)
+		}
+
+		mExact := makeStmt(accID, 11, "2030-01-08", "2030-01-10", 500, 100, true)
+		mrExact := fileRow("2030-01-08", -400, 100, csvSrc)
+		mExactSnaps := map[int64][]store.StatementBalance{
+			mExact.RawSeq: stmtSnaps(mExact, mrExact),
+			f1.RawSeq:     stmtSnaps(f1, r1),
+			f2.RawSeq:     stmtSnaps(f2, r2),
+			f3.RawSeq:     stmtSnaps(f3, r3),
+			next.RawSeq:   stmtSnaps(next, r4),
+		}
+		gaps, _, chains = statementChains(orderStatements([]store.Statement{f3, next, f1, mExact, f2}))
+		if len(gaps) != 0 {
+			t.Fatalf("exact part-month + same-day fragments produced gaps: %+v", gaps)
+		}
+		if breaks := checkFileChains(chains, []store.DayRow{mrExact, r1, r2, r3, r4}, nil, mExactSnaps); len(breaks) != 0 {
+			t.Fatalf("exact part-month + same-day fragments produced breaks: %+v", breaks)
+		}
+
+		// Same-day cycle fragments (200->100, 100->200) joining next day (200->150).
+		c1 := makeStmt(accID, 20, "2030-01-10", "2030-01-10", 200, 100, false)
+		c2 := makeStmt(accID, 21, "2030-01-10", "2030-01-10", 100, 200, false)
+		c3 := makeStmt(accID, 22, "2030-01-11", "2030-01-11", 200, 150, false)
+		cr1 := fileRow("2030-01-10", -100, 100, csvSrc)
+		cr2 := fileRow("2030-01-10", 100, 200, csvSrc)
+		cr3 := fileRow("2030-01-11", -50, 150, csvSrc)
+		cSnaps := map[int64][]store.StatementBalance{
+			c1.RawSeq: stmtSnaps(c1, cr1),
+			c2.RawSeq: stmtSnaps(c2, cr2),
+			c3.RawSeq: stmtSnaps(c3, cr3),
+		}
+		gaps, _, chains = statementChains(orderStatements([]store.Statement{c2, c3, c1}))
+		if len(gaps) != 0 {
+			t.Fatalf("split cycle fragments produced gaps: %+v", gaps)
+		}
+		if breaks := checkFileChains(chains, []store.DayRow{cr1, cr2, cr3}, nil, cSnaps); len(breaks) != 0 {
+			t.Fatalf("split cycle fragments produced breaks: %+v", breaks)
+		}
+	})
+
+	t.Run("duplicated same-format balanced cycle fails in both orders while valid cycles pass", func(t *testing.T) {
+		// Duplicated 10000->13000->10000 pair (edited descriptions create four live rows).
+		s1 := makeStmt(accID, 1, "2030-01-05", "2030-01-05", 10000, 10000, false)
+		s2 := makeStmt(accID, 2, "2030-01-05", "2030-01-05", 10000, 10000, false)
+		cr := fileRow("2030-01-05", 3000, 13000, csvSrc)
+		db := fileRow("2030-01-05", -3000, 10000, csvSrc)
+		dupRows := []store.DayRow{cr, db, cr, db}
+		snapsA := map[int64][]store.StatementBalance{
+			s1.RawSeq: stmtSnaps(s1, cr, db),
+			s2.RawSeq: stmtSnaps(s2, cr, db),
+		}
+		_, _, chainsA := statementChains(orderStatements([]store.Statement{s1, s2}))
+		breaksA := checkFileChains(chainsA, dupRows, nil, snapsA)
+
+		s1b, s2b := s1, s2
+		s1b.RawSeq, s2b.RawSeq = 2, 1
+		snapsB := map[int64][]store.StatementBalance{
+			s1b.RawSeq: stmtSnaps(s1b, cr, db),
+			s2b.RawSeq: stmtSnaps(s2b, cr, db),
+		}
+		_, _, chainsB := statementChains(orderStatements([]store.Statement{s2b, s1b}))
+		breaksB := checkFileChains(chainsB, dupRows, nil, snapsB)
+
+		if len(breaksA) != 1 || !breaksA[0].date.Equal(day("2030-01-05")) || breaksA[0].diff != 0 {
+			t.Fatalf("duplicated balanced cycle breaksA = %+v, want [{2030-01-05 0}]", breaksA)
+		}
+		if !slices.Equal(breaksA, breaksB) {
+			t.Fatalf("order mismatch: %+v vs %+v", breaksA, breaksB)
+		}
+
+		// Duplicated balanced cycle with changed amounts (10000->13000->10000 vs 10000->12000->10000).
+		cr2 := fileRow("2030-01-05", 2000, 12000, csvSrc)
+		db2 := fileRow("2030-01-05", -2000, 10000, csvSrc)
+		snapsAmt := map[int64][]store.StatementBalance{
+			s1.RawSeq: stmtSnaps(s1, cr, db),
+			s2.RawSeq: stmtSnaps(s2, cr2, db2),
+		}
+		if breaks := checkFileChains(chainsA, []store.DayRow{cr, db, cr2, db2}, nil, snapsAmt); len(breaks) != 1 || !breaks[0].date.Equal(day("2030-01-05")) {
+			t.Fatalf("amount-changed duplicated cycle breaks = %+v, want [{2030-01-05 0}]", breaks)
+		}
+
+		// Embedded corrected balanced cycle on a non-zero-net day (10000->9000->12000->9000).
+		e1 := makeStmt(accID, 1, "2030-01-05", "2030-01-05", 10000, 9000, false)
+		e2 := makeStmt(accID, 2, "2030-01-05", "2030-01-05", 10000, 9000, false)
+		er0 := fileRow("2030-01-05", -1000, 9000, csvSrc)
+		er1 := fileRow("2030-01-05", 3000, 12000, csvSrc)
+		er2 := fileRow("2030-01-05", -3000, 9000, csvSrc)
+		eSnaps := map[int64][]store.StatementBalance{
+			e1.RawSeq: stmtSnaps(e1, er0, er1, er2),
+			e2.RawSeq: stmtSnaps(e2, er0, er1, er2),
+		}
+		_, _, eChains := statementChains(orderStatements([]store.Statement{e1, e2}))
+		if breaks := checkFileChains(eChains, []store.DayRow{er0, er1, er2, er1, er2}, nil, eSnaps); len(breaks) != 1 || !breaks[0].date.Equal(day("2030-01-05")) {
+			t.Fatalf("embedded corrected cycle breaks = %+v, want [{2030-01-05 0}]", breaks)
+		}
+
+		// Controls: single statement with repeated balanced cycle passes.
+		single := makeStmt(accID, 1, "2030-01-05", "2030-01-05", 10000, 10000, false)
+		_, _, singleChains := statementChains(orderStatements([]store.Statement{single}))
+		if breaks := checkFileChains(singleChains, dupRows, nil, map[int64][]store.StatementBalance{
+			single.RawSeq: stmtSnaps(single, cr, db, cr, db),
+		}); len(breaks) != 0 {
+			t.Fatalf("legitimate single-statement repeated cycle failed: %+v", breaks)
+		}
+
+		// Control: identical overlapping CSVs deduplicate to 2 live rows and pass.
+		if breaks := checkFileChains(chainsA, []store.DayRow{cr, db}, nil, snapsA); len(breaks) != 0 {
+			t.Fatalf("identical deduplicated balanced cycle failed: %+v", breaks)
+		}
+
+		// Control: part-month ending mid-day + full-month adding an afternoon balanced cycle pass.
+		part := makeStmt(accID, 1, "2030-01-01", "2030-01-20", 40000, 50000, true)
+		full := makeStmt(accID, 2, "2030-01-01", "2030-01-31", 40000, 49500, true)
+		q1 := fileRow("2030-01-03", 12000, 52000, pdfSrc)
+		q2 := fileRow("2030-01-20", -2000, 50000, pdfSrc)
+		q3 := fileRow("2030-01-20", 3000, 53000, pdfSrc)
+		q4 := fileRow("2030-01-20", -3000, 50000, pdfSrc)
+		q5 := fileRow("2030-01-28", -500, 49500, pdfSrc)
+		qSnaps := map[int64][]store.StatementBalance{
+			part.RawSeq: stmtSnaps(part, q1, q2),
+			full.RawSeq: stmtSnaps(full, q1, q2, q3, q4, q5),
+		}
+		_, _, qChains := statementChains(orderStatements([]store.Statement{part, full}))
+		if breaks := checkFileChains(qChains, []store.DayRow{q1, q2, q3, q4, q5}, nil, qSnaps); len(breaks) != 0 {
+			t.Fatalf("part-month + full-month afternoon cycle failed: %+v", breaks)
+		}
+
+		// Control: 3-fragment zigzag (100->200, 200->100, 100->200) passes.
+		z1 := makeStmt(accID, 1, "2030-01-05", "2030-01-05", 100, 200, false)
+		z2 := makeStmt(accID, 2, "2030-01-05", "2030-01-05", 200, 100, false)
+		z3 := makeStmt(accID, 3, "2030-01-05", "2030-01-05", 100, 200, false)
+		zr1 := fileRow("2030-01-05", 100, 200, csvSrc)
+		zr2 := fileRow("2030-01-05", -100, 100, csvSrc)
+		zr3 := fileRow("2030-01-05", 100, 200, csvSrc)
+		zSnaps := map[int64][]store.StatementBalance{
+			z1.RawSeq: stmtSnaps(z1, zr1),
+			z2.RawSeq: stmtSnaps(z2, zr2),
+			z3.RawSeq: stmtSnaps(z3, zr3),
+		}
+		_, _, zChains := statementChains(orderStatements([]store.Statement{z3, z1, z2}))
+		if breaks := checkFileChains(zChains, []store.DayRow{zr1, zr2, zr3}, nil, zSnaps); len(breaks) != 0 {
+			t.Fatalf("3-fragment zigzag failed: %+v", breaks)
 		}
 	})
 
@@ -181,11 +441,11 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 		e1 := makeStmt(accID, 1, "2030-02-01", "2030-02-28", 50000, 50000, true)
 		e2 := makeStmt(accID, 2, "2030-02-01", "2030-02-28", 51000, 51000, true)
 		_, _, cleanChains := statementChains(orderStatements([]store.Statement{e1}))
-		if breaks := checkFileChains(cleanChains, nil, nil); len(breaks) != 0 {
+		if breaks := checkFileChains(cleanChains, nil, nil, nil); len(breaks) != 0 {
 			t.Fatalf("clean empty PDF failed: %+v", breaks)
 		}
 		_, _, conflictChains := statementChains(orderStatements([]store.Statement{e1, e2}))
-		breaks := checkFileChains(conflictChains, nil, nil)
+		breaks := checkFileChains(conflictChains, nil, nil, nil)
 		if len(breaks) != 1 || !breaks[0].date.Equal(day("2030-02-01")) || breaks[0].diff != 1000 {
 			t.Fatalf("conflicting empty PDFs: %+v", breaks)
 		}
@@ -196,12 +456,12 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 		end := day("2030-01-08")
 		rows := []store.DayRow{fileRow("2030-01-02", -1250, 98750, pdfSrc)}
 		_, _, chains := statementChains(orderStatements([]store.Statement{s}))
-		if breaks := checkFileChains(chains, rows, &end); len(breaks) != 0 {
+		if breaks := checkFileChains(chains, rows, &end, nil); len(breaks) != 0 {
 			t.Fatalf("mid-statement ended_on failed: %+v", breaks)
 		}
 		// Ended before the first row of the statement (zero rows on or before end).
 		earlyEnd := day("2030-01-01")
-		if breaks := checkFileChains(chains, nil, &earlyEnd); len(breaks) != 0 {
+		if breaks := checkFileChains(chains, nil, &earlyEnd, nil); len(breaks) != 0 {
 			t.Fatalf("pre-row ended_on failed: %+v", breaks)
 		}
 	})
@@ -215,7 +475,7 @@ func TestCheckFileChainsOverlapsAndConflicts(t *testing.T) {
 			fileRow("2030-01-20", -2000, 50000, pdfSrc),
 		}
 		_, _, chains := statementChains(orderStatements([]store.Statement{s1, s2}))
-		breaks := checkFileChains(chains, rows, nil)
+		breaks := checkFileChains(chains, rows, nil, nil)
 		if len(breaks) != 2 || !breaks[0].date.Equal(day("2030-01-21")) || breaks[0].diff != 1000 ||
 			!breaks[1].date.Equal(day("2030-01-31")) || breaks[1].diff != 1000 {
 			t.Fatalf("disagreeing statement bounds: %+v", breaks)
@@ -260,8 +520,9 @@ func TestPropertyFileChainsCatchDuplicatedRows(t *testing.T) {
 			OpeningMinor: opening,
 			ClosingMinor: bal,
 		}
+		snaps := map[int64][]store.StatementBalance{s.RawSeq: stmtSnaps(s, rows...)}
 		_, _, chains := statementChains(orderStatements([]store.Statement{s}))
-		if breaks := checkFileChains(chains, rows, nil); len(breaks) != 0 {
+		if breaks := checkFileChains(chains, rows, nil, snaps); len(breaks) != 0 {
 			rt.Fatalf("valid chain failed: %+v", breaks)
 		}
 
@@ -277,9 +538,119 @@ func TestPropertyFileChainsCatchDuplicatedRows(t *testing.T) {
 		withDup = append(withDup, dup)
 		withDup = append(withDup, rows[dupIdx+1:]...)
 
-		breaks := checkFileChains(chains, withDup, nil)
+		breaks := checkFileChains(chains, withDup, nil, snaps)
 		if len(breaks) == 0 || breaks[0].date.Before(dup.TxnDate) {
 			rt.Fatalf("duplicated row on %s was not flagged: breaks=%+v", dup.TxnDate.Format(time.DateOnly), breaks)
+		}
+	})
+}
+
+func TestPropertySameDayFragmentsAndDuplicatedCycles(t *testing.T) {
+	accID := uuid.MustParse("11111111-1111-5111-8111-111111111111")
+	prevDay := time.Date(2030, time.January, 9, 0, 0, 0, 0, time.UTC)
+	midDay := time.Date(2030, time.January, 10, 0, 0, 0, 0, time.UTC)
+	nextDay := time.Date(2030, time.January, 11, 0, 0, 0, 0, time.UTC)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		open0 := rapid.Int64Range(-100_000, 100_000).Draw(rt, "open0")
+		prevAmt := rapid.Int64Range(-10_000, 10_000).Draw(rt, "prevAmt")
+		if prevAmt == 0 {
+			prevAmt = 500
+		}
+		bal := open0 + prevAmt
+		prevRow := store.DayRow{
+			TxnDate:     prevDay,
+			AmountMinor: prevAmt,
+			Source:      "import:manual-csv",
+			Content:     json.RawMessage(fmt.Sprintf(`{"balance":%d}`, bal)),
+		}
+		prevStmt := store.Statement{
+			AccountID: accID, RawSeq: 1, FirstDate: prevDay, LastDate: prevDay,
+			OpeningMinor: open0, ClosingMinor: bal,
+		}
+
+		// Build 2..5 non-zero same-day fragments with arbitrary up/down steps.
+		nFrags := rapid.IntRange(2, 5).Draw(rt, "nFrags")
+		frags := make([]store.Statement, 0, nFrags)
+		fragRows := make([]store.DayRow, 0, nFrags)
+		for i := range nFrags {
+			amt := rapid.Int64Range(-10_000, 10_000).Draw(rt, "fragAmt")
+			if amt == 0 {
+				amt = 100
+			}
+			fOpen := bal
+			bal += amt
+			row := store.DayRow{
+				TxnDate:     midDay,
+				AmountMinor: amt,
+				Source:      "import:manual-csv",
+				Content:     json.RawMessage(fmt.Sprintf(`{"balance":%d}`, bal)),
+			}
+			fragRows = append(fragRows, row)
+			frags = append(frags, store.Statement{
+				AccountID: accID, RawSeq: int64(i + 2), FirstDate: midDay, LastDate: midDay,
+				OpeningMinor: fOpen, ClosingMinor: bal,
+			})
+		}
+
+		nextAmt := rapid.Int64Range(-10_000, 10_000).Draw(rt, "nextAmt")
+		if nextAmt == 0 {
+			nextAmt = -200
+		}
+		nextOpen := bal
+		bal += nextAmt
+		nextRow := store.DayRow{
+			TxnDate:     nextDay,
+			AmountMinor: nextAmt,
+			Source:      "import:manual-csv",
+			Content:     json.RawMessage(fmt.Sprintf(`{"balance":%d}`, bal)),
+		}
+		nextStmt := store.Statement{
+			AccountID: accID, RawSeq: int64(nFrags + 2), FirstDate: nextDay, LastDate: nextDay,
+			OpeningMinor: nextOpen, ClosingMinor: bal,
+		}
+
+		allStmts := make([]store.Statement, 0, nFrags+2)
+		allStmts = append(allStmts, prevStmt)
+		allStmts = append(allStmts, frags...)
+		allStmts = append(allStmts, nextStmt)
+		allStmts = rapid.Permutation(allStmts).Draw(rt, "stmtPerm")
+		snaps := make(map[int64][]store.StatementBalance, len(allStmts))
+		snaps[prevStmt.RawSeq] = stmtSnaps(prevStmt, prevRow)
+		for i, f := range frags {
+			snaps[f.RawSeq] = stmtSnaps(f, fragRows[i])
+		}
+		snaps[nextStmt.RawSeq] = stmtSnaps(nextStmt, nextRow)
+
+		rows := make([]store.DayRow, 0, nFrags+2)
+		rows = append(rows, prevRow)
+		rows = append(rows, fragRows...)
+		rows = append(rows, nextRow)
+
+		gaps, through, chains := statementChains(orderStatements(allStmts))
+		if len(gaps) != 0 || !through.Equal(nextDay) {
+			rt.Fatalf("same-day fragments produced gaps=%+v through=%s", gaps, through.Format(time.DateOnly))
+		}
+		if breaks := checkFileChains(chains, rows, nil, snaps); len(breaks) != 0 {
+			rt.Fatalf("same-day fragments failed checkFileChains: %+v", breaks)
+		}
+
+		// Duplicating a same-day balanced cycle across two statements must always flag midDay.
+		cycAmt := rapid.Int64Range(1, 50_000).Draw(rt, "cycAmt")
+		cOpen := open0
+		c1 := store.DayRow{TxnDate: midDay, AmountMinor: cycAmt, Source: "import:manual-csv",
+			Content: json.RawMessage(fmt.Sprintf(`{"balance":%d}`, cOpen+cycAmt))}
+		c2 := store.DayRow{TxnDate: midDay, AmountMinor: -cycAmt, Source: "import:manual-csv",
+			Content: json.RawMessage(fmt.Sprintf(`{"balance":%d}`, cOpen))}
+		cs1 := store.Statement{AccountID: accID, RawSeq: 100, FirstDate: midDay, LastDate: midDay, OpeningMinor: cOpen, ClosingMinor: cOpen}
+		cs2 := store.Statement{AccountID: accID, RawSeq: 101, FirstDate: midDay, LastDate: midDay, OpeningMinor: cOpen, ClosingMinor: cOpen}
+		_, _, cycChains := statementChains(orderStatements([]store.Statement{cs1, cs2}))
+		cycSnaps := map[int64][]store.StatementBalance{
+			cs1.RawSeq: stmtSnaps(cs1, c1, c2),
+			cs2.RawSeq: stmtSnaps(cs2, c1, c2),
+		}
+		if breaks := checkFileChains(cycChains, []store.DayRow{c1, c2, c1, c2}, nil, cycSnaps); len(breaks) != 1 || !breaks[0].date.Equal(midDay) {
+			rt.Fatalf("duplicated balanced cycle was not caught: %+v", breaks)
 		}
 	})
 }

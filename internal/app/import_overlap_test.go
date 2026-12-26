@@ -38,6 +38,12 @@ func TestImportOverlappingStatementsFailCoverageViaCLI(t *testing.T) {
 	fixedCSV := "date,type,amount,balance_after,description\n" +
 		"2030-01-03,DEB,-5.00,95.00,MADE UP FIXED\n" +
 		"2030-01-10,DEB,-10.00,85.00,MADE UP OTHER\n"
+	origCycleCSV := "date,type,amount,balance_after,description\n" +
+		"2030-01-05,FPI,30.00,130.00,MADE UP REFUND TYPO\n" +
+		"2030-01-05,DEB,-30.00,100.00,MADE UP SHOP TYPO\n"
+	fixedCycleCSV := "date,type,amount,balance_after,description\n" +
+		"2030-01-05,FPI,30.00,130.00,MADE UP REFUND FIXED\n" +
+		"2030-01-05,DEB,-30.00,100.00,MADE UP SHOP FIXED\n"
 
 	type fileInput struct {
 		format, name, body string
@@ -83,6 +89,24 @@ func TestImportOverlappingStatementsFailCoverageViaCLI(t *testing.T) {
 			},
 			wantFailed: "2030-01-03",
 			wantDiff:   500,
+		},
+		{
+			name: "corrected csv balanced cycle original then fixed",
+			docs: []fileInput{
+				{FormatManualCSV, "orig-cycle.csv", origCycleCSV},
+				{FormatManualCSV, "fixed-cycle.csv", fixedCycleCSV},
+			},
+			wantFailed: "2030-01-05",
+			wantDiff:   0,
+		},
+		{
+			name: "corrected csv balanced cycle fixed then original",
+			docs: []fileInput{
+				{FormatManualCSV, "fixed-cycle.csv", fixedCycleCSV},
+				{FormatManualCSV, "orig-cycle.csv", origCycleCSV},
+			},
+			wantFailed: "2030-01-05",
+			wantDiff:   0,
 		},
 	}
 
