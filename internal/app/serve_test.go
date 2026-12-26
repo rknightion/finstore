@@ -71,6 +71,28 @@ func TestServeAloneValidatesThePublicURL(t *testing.T) {
 	}
 }
 
+func TestServeReportsInvalidDatabaseConfiguration(t *testing.T) {
+	env := map[string]string{
+		config.EnvDatabaseURL:       "made-up-database-input",
+		config.EnvPublicURL:         "https://finstore.example.test",
+		config.EnvAllowedEmails:     ownerEmail,
+		config.EnvMonzoClientID:     monzotest.DefaultClientID,
+		config.EnvMonzoClientSecret: monzotest.DefaultClientSecret,
+		config.EnvOTelSDKDisabled:   "true",
+	}
+	cfg, err := config.Load(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if code := app.Serve(t.Context(), app.Env{Cfg: cfg, Stderr: &stderr}, nil); code != app.ExitError {
+		t.Fatalf("serve exit %d, want %d", code, app.ExitError)
+	}
+	if stderr.String() != "finstore: store: invalid database connection configuration\n" {
+		t.Error("serve did not report the database configuration diagnostic")
+	}
+}
+
 // TestServeRunsItsScheduledJobs starts the service with its scheduler on, which the end-to-end
 // test turns off to drive every run itself. The status job's visible effect in the database is
 // that a connect attempt past its time is marked expired; seeing that proves the scheduler is
