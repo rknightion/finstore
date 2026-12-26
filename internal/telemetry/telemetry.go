@@ -103,11 +103,15 @@ func (p *Providers) Shutdown(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// errorOut is where the global error handler writes its one line.
+// errorOut receives telemetry setup warnings and the global error handler's diagnostics.
 var errorOut io.Writer = os.Stderr
 
 // Setup builds the providers from cfg for the process that id describes.
 func Setup(ctx context.Context, cfg config.Config, id Identity) (*Providers, error) {
+	if (cfg.OTLPInstanceID == "") != (cfg.OTLPToken == "") {
+		NewLogger(errorOut, slog.LevelWarn).WarnContext(ctx,
+			config.EnvOTLPInstanceID+" and "+config.EnvOTLPToken+" must both be set for OTLP basic authentication")
+	}
 	return setup(ctx, cfg, id, nil)
 }
 

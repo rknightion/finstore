@@ -97,7 +97,7 @@ func TestRequire(t *testing.T) {
 		EnvSuperuserDatabaseURL: "x",
 		EnvAppPassword:          "x",
 		EnvOwnerPassword:        "x",
-		EnvPublicURL:            "x",
+		EnvPublicURL:            "https://finstore.example.test",
 		EnvAllowedEmails:        "a@example.com",
 		EnvMonzoClientID:        "x",
 		EnvMonzoClientSecret:    "x",
