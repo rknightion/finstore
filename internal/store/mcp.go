@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -786,11 +787,15 @@ func (r *Reader) SearchTransactions(ctx context.Context, p SearchParams) ([]Tran
 
 // SummaryParams are the inputs of SpendingSummary. GroupBy is required: one of the Group
 // constants. From and To are optional inclusive YYYY-MM-DD dates on txn_date. Direction is "out"
-// (the default), which sums rows below zero and reports the total as a positive number, or "in",
-// which sums rows above zero. FlowClasses are the classes of agent.cash_flows to count; empty means
-// spending for "out" and income and refund for "in". ExcludePotTransfers matters only when
-// FlowClasses is empty: false adds the pot transfers (class internal, reason pot); nil means true.
-// IncludePending counts pending rows as well as settled ones. Limit is as for SearchParams.
+// (the default), which totals outflow classes (spending and debt_repayment) as -amount_minor and
+// the negative side of bidirectional classes, or "in", which totals inflow classes (income, refund
+// and borrowing) as amount_minor and the positive side of bidirectional classes. Because a
+// per-transaction txn_class override may carry the opposite sign, a directional class nets those
+// rows just as agent.monthly_flows and agent.category_months do, so TotalMinor can be zero or
+// negative. FlowClasses are the classes of agent.cash_flows to count; empty means spending for
+// "out" and income and refund for "in". ExcludePotTransfers matters only when FlowClasses is empty:
+// false adds the pot transfers (class internal, reason pot); nil means true. IncludePending counts
+// pending rows as well as settled ones. Limit is as for SearchParams.
 type SummaryParams struct {
 	GroupBy             string   `json:"group_by"`
 	From                string   `json:"from,omitempty"`
@@ -860,7 +865,9 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		return nil, false, err
 	}
 	rows, truncated, err := read(ctx, r, `
-		SELECT key, currency, sum(abs(amount_minor))::bigint AS total_minor, count(*)::bigint AS n
+		SELECT key, currency,
+		       sum(CASE WHEN $2::text = 'out' THEN -amount_minor ELSE amount_minor END)::bigint AS total_minor,
+		       count(*)::bigint AS n
 		FROM (
 		  SELECT c.currency, c.amount_minor,
 		         CASE $1::text
@@ -873,7 +880,12 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		         END AS key
 		  FROM agent.cash_flows c
 		  WHERE (c.status = 'settled' OR $7::boolean)
-		    AND (($2::text = 'out' AND c.amount_minor < 0) OR ($2::text = 'in' AND c.amount_minor > 0))
+		    AND (
+		      ($2::text = 'out' AND (c.flow_class IN ('spending', 'debt_repayment')
+		                             OR (c.flow_class NOT IN ('income', 'refund', 'borrowing') AND c.amount_minor < 0)))
+		      OR ($2::text = 'in' AND (c.flow_class IN ('income', 'refund', 'borrowing')
+		                               OR (c.flow_class NOT IN ('spending', 'debt_repayment') AND c.amount_minor > 0)))
+		    )
 		    AND ($3::date IS NULL OR c.txn_date >= $3)
 		    AND ($4::date IS NULL OR c.txn_date <= $4)
 		    AND ($5::text[] IS NULL OR c.account_slug = ANY($5))
@@ -1601,8 +1613,9 @@ type UpcomingPayment struct {
 }
 
 // CashFlowParams are the inputs of CashFlow. FromMonth and ToMonth are YYYY-MM, empty for the
-// defaults (the last 12 complete months in Europe/London). Scopes empty means all. CategoryLimit is
-// 0 for DefaultCategoryLimit. Limit caps each array.
+// defaults (the last 12 complete months in Europe/London, or the current month for ToMonth when
+// FromMonth is the current month). Scopes empty means all. CategoryLimit is 0 for
+// DefaultCategoryLimit. Limit caps each array.
 type CashFlowParams struct {
 	FromMonth, ToMonth string
 	Scopes             []string
@@ -1948,15 +1961,10 @@ func (r *Reader) Payees(ctx context.Context, p PayeesParams) ([]PayeeRow, bool, 
 // cashFlowSQL is one statement with three arrays, read from one snapshot: months (agent.monthly_flows
 // summed over the statuses wanted), categories (agent.category_months, the top $5 in each month,
 // scope and currency, settled rows only) and upcoming (agent.upcoming_payments). $1 and $2 are the
-// first and last month, null for the defaults (the 12 complete months before today in
-// Europe/London); $3 the scopes, $4 whether pending rows count, $6 the limit of each array.
+// resolved first and last YYYY-MM months; $3 the scopes, $4 whether pending rows count, $6 the
+// limit of each array.
 const cashFlowSQL = `
-	WITH rng AS (
-	  SELECT x.to_m, coalesce($1::text, to_char((x.to_m || '-01')::date - interval '11 months', 'YYYY-MM')) AS from_m
-	  FROM (SELECT coalesce($2::text, to_char(date_trunc('month', ((now() AT TIME ZONE 'Europe/London')::date)::timestamp)
-	                                         - interval '1 month', 'YYYY-MM')) AS to_m) x
-	),
-	mf AS (
+	WITH mf AS (
 	  SELECT m.month, m.scope, m.currency,
 	         sum(m.income_minor)::bigint AS income_minor, sum(m.salary_minor)::bigint AS salary_minor,
 	         sum(m.refund_minor)::bigint AS refund_minor, sum(m.borrowing_minor)::bigint AS borrowing_minor,
@@ -1977,8 +1985,8 @@ const cashFlowSQL = `
 	              WHEN sum(m.income_minor) > 0
 	              THEN round((sum(m.income_minor) - (sum(m.spending_minor) - sum(m.refund_minor))
 	                          - sum(m.debt_repayment_minor))::numeric / sum(m.income_minor), 4) END AS savings_rate
-	  FROM agent.monthly_flows m, rng
-	  WHERE m.month BETWEEN rng.from_m AND rng.to_m
+	  FROM agent.monthly_flows m
+	  WHERE m.month BETWEEN $1::text AND $2::text
 	    AND (m.status = 'settled' OR $4::boolean)
 	    AND ($3::text[] IS NULL OR m.scope = ANY($3))
 	  GROUP BY m.month, m.scope, m.currency
@@ -1989,19 +1997,35 @@ const cashFlowSQL = `
 	cm AS (
 	  SELECT m.*, row_number() OVER (PARTITION BY m.month, m.scope, m.currency
 	                                 ORDER BY m.spending_minor DESC, m.category NULLS LAST) AS cat_rank
-	  FROM agent.category_months m, rng
-	  WHERE m.month BETWEEN rng.from_m AND rng.to_m AND ($3::text[] IS NULL OR m.scope = ANY($3))
+	  FROM agent.category_months m
+	  WHERE m.month BETWEEN $1::text AND $2::text AND ($3::text[] IS NULL OR m.scope = ANY($3))
 	),
 	cmr AS (
 	  SELECT c.*, row_number() OVER (ORDER BY c.month, c.scope, c.currency, c.cat_rank) AS rn, count(*) OVER () AS n
 	  FROM cm c WHERE c.cat_rank <= $5::int
 	),
+	up_raw AS MATERIALIZED (
+	  SELECT u.date, u.payee_id, u.payee_name, u.amount_minor, u.currency, u.source, u.series_key, u.account_slug
+	  FROM agent.upcoming_payments u
+	),
+	rp_multi AS MATERIALIZED (
+	  SELECT rp.series_key, rp.account_slugs
+	  FROM agent.recurring_payments rp
+	  WHERE $3::text[] IS NOT NULL
+	    AND EXISTS (SELECT 1 FROM up_raw u WHERE u.account_slug IS NULL AND u.series_key IS NOT NULL)
+	),
 	upr AS (
 	  SELECT u.*, row_number() OVER (ORDER BY u.date, coalesce(u.series_key, ''), u.payee_name, u.amount_minor,
 	                                          coalesce(u.account_slug, '')) AS rn, count(*) OVER () AS n
-	  FROM agent.upcoming_payments u
-	  WHERE $3::text[] IS NULL OR u.account_slug IS NULL
-	     OR EXISTS (SELECT 1 FROM agent.account_scopes s WHERE s.slug = u.account_slug AND s.scope = ANY($3))
+	  FROM up_raw u
+	  WHERE $3::text[] IS NULL
+	     OR (u.account_slug IS NOT NULL
+	         AND EXISTS (SELECT 1 FROM agent.account_scopes s WHERE s.slug = u.account_slug AND s.scope = ANY($3)))
+	     OR (u.account_slug IS NULL AND u.series_key IS NULL)
+	     OR (u.account_slug IS NULL AND u.series_key IS NOT NULL
+	         AND EXISTS (SELECT 1 FROM rp_multi rp
+	                     JOIN agent.account_scopes s ON s.slug = ANY(rp.account_slugs)
+	                     WHERE rp.series_key = u.series_key AND s.scope = ANY($3)))
 	)
 	SELECT u.kind, u.more, u.payload FROM (
 	  SELECT 'month'::text AS kind, 0 AS part, r.rn, r.n > $6::int AS more,
@@ -2052,24 +2076,66 @@ func scopeFilter(scopes []string) ([]string, error) {
 	return scopes, nil
 }
 
+var londonLocation = sync.OnceValues(func() (*time.Location, error) {
+	return time.LoadLocation("Europe/London")
+})
+
+// cashFlowRange resolves optional YYYY-MM month bounds against now in Europe/London.
+// When both are empty, it returns the 12 complete months before the current month.
+// When only to_month is set, from_month is 11 months before it.
+// When only from_month is set, to_month defaults to the last complete month, or to the current
+// month when from_month is the current month; a future from_month past that returns ErrInvalid.
+func cashFlowRange(fromStr, toStr string, now time.Time) (fromMonth, toMonth string, err error) {
+	from, err := parseMonth("from_month", fromStr)
+	if err != nil {
+		return "", "", err
+	}
+	to, err := parseMonth("to_month", toStr)
+	if err != nil {
+		return "", "", err
+	}
+	if from != nil && to != nil {
+		if *from > *to {
+			return "", "", fmt.Errorf("%w: from_month is after to_month", ErrInvalid)
+		}
+		return *from, *to, nil
+	}
+	if to != nil {
+		toDate, _ := time.Parse("2006-01", *to)
+		return toDate.AddDate(0, -11, 0).Format("2006-01"), *to, nil
+	}
+	loc, err := londonLocation()
+	if err != nil {
+		return "", "", fmt.Errorf("store: load Europe/London timezone: %w", err)
+	}
+	today := now.In(loc)
+	cur := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, loc)
+	prev := cur.AddDate(0, -1, 0)
+	prevM := prev.Format("2006-01")
+	if from == nil {
+		return prev.AddDate(0, -11, 0).Format("2006-01"), prevM, nil
+	}
+	curM := cur.Format("2006-01")
+	if *from <= prevM {
+		return *from, prevM, nil
+	}
+	if *from == curM {
+		return *from, curM, nil
+	}
+	return "", "", fmt.Errorf("%w: from_month is after the default to_month", ErrInvalid)
+}
+
 // CashFlow reads agent.monthly_flows, agent.category_months and agent.upcoming_payments in one
 // statement. The months are the range's rows summed over the settled status, or over both statuses
 // with IncludePending; the categories are the settled top CategoryLimit by spending in each month,
-// scope and currency; the upcoming payments are the view's, those of an account in another scope
-// than Scopes left out (a row with no account stays). Limit caps each array, and the bool is true
-// when any was cut.
+// scope and currency; the upcoming payments are the view's, filtered by Scopes across each row's
+// account or multi-account series' accounts (a row with no known account stays). Limit caps each
+// array, and the bool is true when any was cut.
 func (r *Reader) CashFlow(ctx context.Context, p CashFlowParams) (CashFlow, bool, error) {
 	out := CashFlow{Months: []MonthFlow{}, Categories: []CategoryMonth{}, Upcoming: []UpcomingPayment{}}
-	from, err := parseMonth("from_month", p.FromMonth)
+	from, to, err := cashFlowRange(p.FromMonth, p.ToMonth, time.Now())
 	if err != nil {
 		return out, false, err
-	}
-	to, err := parseMonth("to_month", p.ToMonth)
-	if err != nil {
-		return out, false, err
-	}
-	if from != nil && to != nil && *from > *to {
-		return out, false, fmt.Errorf("%w: from_month is after to_month", ErrInvalid)
 	}
 	scopes, err := scopeFilter(p.Scopes)
 	if err != nil {

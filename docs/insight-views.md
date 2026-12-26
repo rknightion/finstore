@@ -24,7 +24,7 @@ pence, and every view carries a comment with its exact rules. The MCP tools `spe
 | `agent.payee_rule_status` | Operator rule row | Whether the rule still matches, and when it last did. `problem` is `no_match` (it names nothing that exists, an orphaned rule) or `merge_loop` |
 | `agent.recurring_payments` | Recurring series | Declared series (direct debit, standing order, provider subscription) and inferred ones, with cadence, typical amount, annual cost, next expected date, `status`, price changes and `confidence`. See the view comment for the grouping rules |
 | `agent.upcoming_payments` | Payment expected in the next 45 days | Standing orders on their own dates, then recurring series at the dates their cadence gives |
-| `agent.monthly_flows` | Month, scope, currency and status | Income, salary, refunds, borrowing, spending, debt repayment and the other classes, as plain sums. Settled and pending rows are kept apart (filter `status = 'settled'` for settled figures). `savings_rate` is derived from them |
+| `agent.monthly_flows` | Month, scope, currency and status | Income, salary, refunds, borrowing, spending, debt repayment and the other classes, as signed class sums (opposite-sign `txn_class` overrides net against their directional class). Settled and pending rows are kept apart (filter `status = 'settled'` for settled figures). `savings_rate` is derived from them |
 | `agent.category_months` | Month, scope, currency and category | Settled spending only, by the effective category (the payee's setting, else the transaction's own) |
 | `agent.anomalies` | Flag on a settled transaction | `unusual_amount`, `possible_duplicate`, `new_large_payee` and `foreign_fee`, with the figure compared against where there is one |
 

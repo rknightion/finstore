@@ -279,13 +279,15 @@ func APIResponsesForFetch(ctx context.Context, q DBTX, fetchID int64) ([]APIResp
 	return out, nil
 }
 
-// PreviousResponseInRun returns the latest response before beforeSeq for endpoint whose fetch
+// PreviousResponseInRun returns the latest 2xx response before beforeSeq for endpoint whose fetch
 // belongs to runID and names accountKey: the previous /balance reading of the same run for the
-// Monzo check. found is false when there is none.
+// Monzo check. A non-2xx attempt (such as a retried 429 or 5xx) is passed over. found is false
+// when there is none.
 func PreviousResponseInRun(ctx context.Context, q DBTX, runID int64, accountKey, endpoint string, beforeSeq int64) (r APIResponse, found bool, err error) {
 	rows, err := q.Query(ctx, `SELECT `+prefixed("r.", apiResponseColumnList)+`
 		FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
 		WHERE f.run_id = $1 AND f.account_key = $2 AND r.endpoint = $3 AND r.seq < $4
+		  AND r.status BETWEEN 200 AND 299
 		ORDER BY r.seq DESC LIMIT 1`, runID, accountKey, endpoint, beforeSeq)
 	if err != nil {
 		return APIResponse{}, false, fmt.Errorf("store: previous response in run: %w", err)

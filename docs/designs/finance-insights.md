@@ -743,17 +743,17 @@ and `txn_count`, for trends.
 
 `agent.monthly_flows`: one row per month (`YYYY-MM` of `txn_date`), account scope, currency and
 `status` (`settled` or `pending`). Readers that want settled figures filter on `status`; the
-tools do. Because class settings respect direction (rule 5), the classes `income`,
-`refund`, `borrowing`, `spending` and `debt_repayment` each hold amounts of one sign only, so each column below
-is a plain sum.
+tools do. Payee class settings respect direction (rule 5), while a per-transaction `txn_class`
+override (rule 4a) may carry the opposite sign, so each directional column sums its class with
+sign (negated for `spending` and `debt_repayment`) and nets any opposite-sign override.
 
 | Column | Meaning |
 |---|---|
 | `income_minor`, `salary_minor` | class `income`; `salary_minor` is the part from `employer` payees |
 | `refund_minor` | class `refund` |
 | `borrowing_minor` | class `borrowing`, kept apart from income |
-| `spending_minor` | class `spending`, as a positive number |
-| `debt_repayment_minor` | positive |
+| `spending_minor` | class `spending`, negated so normal outflows are positive |
+| `debt_repayment_minor` | class `debt_repayment`, negated so normal outflows are positive |
 | `investment_out_minor`, `investment_in_minor` | class `investment` |
 | `own_external_out_minor`, `own_external_in_minor` | class `own_external` |
 | `scope_transfer_out_minor`, `scope_transfer_in_minor` | class `scope_transfer` |

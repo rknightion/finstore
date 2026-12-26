@@ -518,7 +518,7 @@ func (a *applier) insertBalance(ctx context.Context, acc store.Account, ordinal 
 
 // absoluteCheck compares a balance reading with the account's running sum, for an account whose
 // method is monzo_absolute. It runs when the account is closed (one reading is enough), or when
-// the previous response of the same endpoint for the same account in the same run, normalised
+// the previous 2xx response of the same endpoint for the same account in the same run, normalised
 // again, holds the same balance. Otherwise the reconciliation row is left as it is.
 func (a *applier) absoluteCheck(ctx context.Context, n SourceNormaliser, fetch store.Fetch, r *store.APIResponse, acc store.Account, b BalanceRec) error {
 	rec, err := a.core.GetReconciliation(ctx, acc.ID)
