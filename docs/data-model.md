@@ -49,7 +49,10 @@ override, and a `scope` column on `core.account`. See [Insight views and correct
   were not declined. The check runs on every sync, using two balance readings around the fetch so
   that a transaction arriving mid-fetch does not raise a false alarm.
 - **File-fed accounts**: each statement must pass its own checks to be imported at all, and each
-  must start from the balance the previous one ended on. A gap the operator accepted (see
+  must start from the balance the previous one ended on. Stored transactions are also checked day
+  by day against their running balances and statement bounds, so overlapping files in different
+  formats or with edited rows fail as a mismatch with `agent.coverage.failed_on` naming the
+  earliest failing day. A gap the operator accepted (see
   [Accepting a gap](importing-statements.md#accepting-a-gap)) does not count.
 - **Accounts with a running balance on every row** (`running_balance`): each day's rows must add
   up, from the previous day's closing balance, to one of that day's running balances. The rows of a

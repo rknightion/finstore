@@ -54,8 +54,9 @@ type CoverageRow struct {
 	// transaction or balance snapshot date), the date the import-due rule uses; nil for an API
 	// account and for a file account with no statement.
 	LatestStatementDate *time.Time `json:"latest_statement_date"`
-	// FailedOn is, for a running_balance account, the earliest day whose rows do not add up to
-	// their running balances; nil otherwise.
+	// FailedOn is, for a running_balance or file_continuity account, the earliest day whose rows
+	// do not add up to their running balances or where overlapping statements conflict; nil
+	// otherwise.
 	FailedOn *time.Time `json:"failed_on"`
 	// Source is the account's source: "monzo" for Monzo's own API, "truelayer:<provider>" for an
 	// account TrueLayer feeds, "manual" for one fed by statement files.

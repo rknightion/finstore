@@ -67,7 +67,8 @@ CREATE TABLE {{schema}}.reconciliation (
   last_check_at timestamptz, last_check_ok boolean, last_diff_minor bigint,
   last_pass_at timestamptz, reconciled_through date, break_count int NOT NULL DEFAULT 0,
   known_exception text,
-  -- running_balance only: the earliest day whose rows do not add up to its running balances.
+  -- running_balance and file_continuity: the earliest day whose rows do not add up to their
+  -- running balances or where overlapping statements conflict.
   failed_on date,
   -- the difference (balance minus running sum) the operator accepted; a check whose difference
   -- equals it passes. Set only by an accept_difference operator entry, with known_exception.
