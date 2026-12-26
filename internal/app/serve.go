@@ -237,7 +237,7 @@ func serve(ctx context.Context, e Env, hooks *Hooks) (err error) {
 	sources := []web.Source{{
 		Name: sourceMonzo, Label: "Monzo", ConnectPath: "/connect/monzo", SyncPath: "/sync/monzo",
 		CallbackPath: "/callback/monzo", AuthURL: cfg.MonzoAuthURL, Connector: worker,
-		Sync:            func(ctx context.Context) { _ = worker.SyncNow(ctx) },
+		Sync:            worker.SyncNow,
 		IsRefusal:       func(err error) bool { return errors.Is(err, monzo.ErrCallbackRefused) },
 		ConnectNotice:   monzoConnectNotice,
 		ReconnectNotice: monzoReconnectNotice,
@@ -270,7 +270,7 @@ func serve(ctx context.Context, e Env, hooks *Hooks) (err error) {
 				Name: tw.Source(), Label: trueLayerLabels[conn],
 				ConnectPath: "/connect/truelayer/" + conn, SyncPath: "/sync/truelayer/" + conn,
 				CallbackPath: "/callback/truelayer", AuthURL: cfg.TrueLayerAuthURL, Connector: tw,
-				Sync:            func(ctx context.Context) { _ = tw.SyncNow(ctx) },
+				Sync:            tw.SyncNow,
 				IsRefusal:       func(err error) bool { return errors.Is(err, truelayer.ErrCallbackRefused) },
 				ConnectNotice:   trueLayerNotices[conn],
 				ReconnectNotice: trueLayerReconnectNotice,

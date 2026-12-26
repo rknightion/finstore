@@ -12,6 +12,7 @@
 <main>
 <h1>finstore</h1>
 <p class="note">Status at {{.Generated}} ({{.Zone}}). This page shows states, dates and counts only.</p>
+{{with .SyncNotice}}<p role="status">{{.}}</p>{{end}}
 
 {{range .Sources}}
 <h2>{{.Label}} connection</h2>

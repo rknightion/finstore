@@ -46,11 +46,12 @@ type fakeConn struct {
 	onSync func(ctx context.Context)
 }
 
-func (f *fakeConn) Sync(ctx context.Context) {
+func (f *fakeConn) Sync(ctx context.Context) bool {
 	f.syncCalls++
 	if f.onSync != nil {
 		f.onSync(ctx)
 	}
+	return true
 }
 
 func (f *fakeConn) AuthoriseURL(context.Context) (string, error) {
@@ -1119,7 +1120,7 @@ func TestStatusPageShowsSyncNowOnlyForActiveConsent(t *testing.T) {
 	}
 }
 
-// AC2 & AC3: a same-origin POST triggers Sync and redirects 303 to /; a cross-site POST gets
+// A same-origin POST triggers Sync and redirects 303 with a result marker; a cross-site POST gets
 // 400 without triggering Sync, a disallowed user gets 404, and GET gets 405.
 func TestSyncRouteEnforcesAllowListSameOriginAndRedirects303(t *testing.T) {
 	for _, site := range []string{"", "cross-site", "same-site", "none"} {
@@ -1145,8 +1146,8 @@ func TestSyncRouteEnforcesAllowListSameOriginAndRedirects303(t *testing.T) {
 	}
 
 	rec := do(h, http.MethodPost, "/sync/monzo", signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
-		t.Fatalf("same-origin POST /sync/monzo: %d to %q, want 303 to /", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/?sync=started" {
+		t.Fatalf("same-origin POST /sync/monzo: %d to %q, want 303 to /?sync=started", rec.Code, rec.Header().Get("Location"))
 	}
 	if conn.syncCalls != 1 {
 		t.Fatalf("syncCalls = %d, want 1", conn.syncCalls)
