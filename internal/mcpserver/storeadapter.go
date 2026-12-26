@@ -78,7 +78,7 @@ func (a adapter) Overview(ctx context.Context) (Overview, error) {
 func (a adapter) SearchTransactions(ctx context.Context, p SearchParams) ([]Transaction, bool, error) {
 	rows, truncated, err := a.r.SearchTransactions(ctx, store.SearchParams{
 		Accounts: p.Accounts, From: day(p.From), To: day(p.To), Text: p.Text, Category: p.Category,
-		Direction: p.Direction, MinAmount: p.MinAmount, MaxAmount: p.MaxAmount,
+		EffectiveCategory: p.EffectiveCategory, Direction: p.Direction, MinAmount: p.MinAmount, MaxAmount: p.MaxAmount,
 		IncludeDetail: p.IncludeDetail, Limit: p.Limits.MaxRows,
 	})
 	if err != nil {

@@ -17,7 +17,7 @@ not letters, digits, hyphens, underscores and dots, or is over 100 characters; a
 | Tool | What it does | Limits |
 |---|---|---|
 | `overview` | Every account with its coverage (dates, count, reconciliation state, gaps) and every source with its sync status. Call it first | none |
-| `search_transactions` | Transactions from `agent.transactions`, newest first, filtered by accounts, dates, text (literal, case-insensitive), category, direction, amount range; `include_detail` adds each source record | `limit` 100 by default, 1000 at most; 512 KiB |
+| `search_transactions` | Transactions from `agent.transactions`, newest first, filtered by accounts, dates, text (literal, case-insensitive), `category`, `effective_category`, direction, amount range; `include_detail` adds each source record | `limit` 100 by default, 1000 at most; 512 KiB |
 | `spending_summary` | Totals by month, category (the effective one: the payee's `category` setting, then the transaction's own), merchant, counterparty, account or payee, per currency, read from `agent.cash_flows`. By default money out is class `spending` and money in is classes `income` and `refund`, so pot transfers, transfers between held accounts, investments, debt repayments and borrowing (loan drawdowns) are left out. `flow_classes` replaces that default; `exclude_pot_transfers` false adds pot transfers and is ignored when `flow_classes` is given. Pending transactions are not counted unless `include_pending` is true. Transfers to your own accounts at banks finstore does not hold are not detected unless you class the payee | `limit` 100 by default, 1000 at most; 512 KiB |
 | `describe_schema` | The tables and views readable by the `finstore_mcp` login, with kind, comment and columns | none |
 | `query_sql` | One read-only SQL statement over `agent`, `core`, `raw` and `sync`; select `raw.json_body(body)` to read a stored response | `max_rows` 200 by default, 2000 at most; 1 MiB |
@@ -27,6 +27,12 @@ not letters, digits, hyphens, underscores and dots, or is over 100 characters; a
 | `payees` | Payees from `agent.payees` with class, category, name variants, keys, totals and totals per year. `query`, `flow_class`, `sort` (`out`, `in`, `last_date`); `from` and `to` restrict the totals to settled transactions in classes other than `internal` and `scope_transfer`, and leave out payees with none | `limit` 100 by default, 1000 at most; 512 KiB |
 | `cash_flow` | `months` (`agent.monthly_flows` by month, scope and currency), `categories` (the top `category_limit`, 10 by default, per month, scope and currency, settled only) and `upcoming` (`agent.upcoming_payments`). `from_month` and `to_month` default to the last 12 complete months in `Europe/London`; `scopes`; `include_pending` adds pending transactions to the months | `limit` 100 by default, 1000 at most, on each array; 512 KiB |
 | `finance_profile` | One profile: data span, accounts with scope, monthly medians per scope, salary day, recurring series by evidence, largest payees and series, anomalies in 90 days, and what the operator could still correct | `limit` 100 on each array; 512 KiB |
+
+In `search_transactions`, `category` matches the transaction's own category. Use
+`effective_category` to match the payee's category when one is set, otherwise the transaction's
+own. Declined transactions always use their own category. Pass `(none)` as `effective_category`
+to find uncategorised transactions. The `category` returned in each row is still the transaction's
+own.
 
 Units and prices in `portfolio` are exact decimal strings. Each of the two investment tools runs one
 SQL statement, its arrays share the 512 KiB budget, and `truncated` is true when a limit or the
