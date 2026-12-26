@@ -2,6 +2,7 @@
 tier: guarded
 gate: just check
 ci-required: ci-success
+ci-budget: 16m
 release-on-push: no
 deploy-on-push: no
 grafana-stack: robknight
