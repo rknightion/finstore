@@ -31,7 +31,9 @@ const (
 		"spending) replaces that default. exclude_pot_transfers, false, adds pot transfers to the default classes and is " +
 		"ignored when flow_classes is given. Pending transactions are not counted unless include_pending is true; declined " +
 		"ones never are. Category groups by the effective category: the operator's setting for the payee first, then the " +
-		"transaction's own. Each group is a key and a currency with a total in positive minor units and a count; totals are " +
+		"transaction's own. Each group is a key and a currency with a total in minor units (positive for normal flows, " +
+		"netting any opposite-sign per-transaction class override, matching agent.monthly_flows and agent.category_months) " +
+		"and a count; totals are " +
 		"never summed across currencies. Transfers to the owner's accounts at banks that finstore does not hold are not " +
 		"detected unless the operator classed them, and appear as spending. Month keys are YYYY-MM, in date order; other " +
 		"groups run from the largest total down, and a missing value has the key (none). Merchant, counterparty and payee " +
@@ -758,7 +760,7 @@ type MonthFlow struct {
 	SalaryMinor           int64    `json:"salary_minor" jsonschema:"the part of income from payees marked as employers"`
 	RefundMinor           int64    `json:"refund_minor"`
 	BorrowingMinor        int64    `json:"borrowing_minor" jsonschema:"money lent to the owner, such as a loan drawdown; not income"`
-	SpendingMinor         int64    `json:"spending_minor" jsonschema:"positive minor units"`
+	SpendingMinor         int64    `json:"spending_minor" jsonschema:"minor units, positive for normal outflows (opposite-sign overrides net against it)"`
 	DebtRepaymentMinor    int64    `json:"debt_repayment_minor"`
 	InvestmentOutMinor    int64    `json:"investment_out_minor"`
 	InvestmentInMinor     int64    `json:"investment_in_minor"`
@@ -779,7 +781,7 @@ type CategoryMonth struct {
 	Currency      string  `json:"currency"`
 	Category      *string `json:"category"`
 	CategoryName  *string `json:"category_name"`
-	SpendingMinor int64   `json:"spending_minor" jsonschema:"positive minor units"`
+	SpendingMinor int64   `json:"spending_minor" jsonschema:"minor units, positive for normal outflows (opposite-sign overrides net against it)"`
 	TxnCount      int64   `json:"txn_count"`
 }
 

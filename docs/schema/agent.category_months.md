@@ -7,7 +7,7 @@ reader: user
 
 ## Description
 
-One row per month (YYYY-MM of txn_date), account scope, currency and category, over settled transactions of class spending in agent.cash_flows: spending_minor (pence, positive) and txn_count. category is the payee's category setting, else the transaction's own category (null when it has neither); category_name is the operator's name for it. Pending rows are not counted.
+One row per month (YYYY-MM of txn_date), account scope, currency and category, over settled transactions of class spending in agent.cash_flows: spending_minor (pence, sum of negated amount_minor, so normal outflows are positive and any opposite-sign txn_class override nets against them) and txn_count. category is the payee's category setting, else the transaction's own category (null when it has neither); category_name is the operator's name for it. Pending rows are not counted.
 
 <details>
 <summary><strong>Table Definition</strong></summary>

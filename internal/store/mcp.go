@@ -787,11 +787,15 @@ func (r *Reader) SearchTransactions(ctx context.Context, p SearchParams) ([]Tran
 
 // SummaryParams are the inputs of SpendingSummary. GroupBy is required: one of the Group
 // constants. From and To are optional inclusive YYYY-MM-DD dates on txn_date. Direction is "out"
-// (the default), which sums rows below zero and reports the total as a positive number, or "in",
-// which sums rows above zero. FlowClasses are the classes of agent.cash_flows to count; empty means
-// spending for "out" and income and refund for "in". ExcludePotTransfers matters only when
-// FlowClasses is empty: false adds the pot transfers (class internal, reason pot); nil means true.
-// IncludePending counts pending rows as well as settled ones. Limit is as for SearchParams.
+// (the default), which totals outflow classes (spending and debt_repayment) as -amount_minor and
+// the negative side of bidirectional classes, or "in", which totals inflow classes (income, refund
+// and borrowing) as amount_minor and the positive side of bidirectional classes. Because a
+// per-transaction txn_class override may carry the opposite sign, a directional class nets those
+// rows just as agent.monthly_flows and agent.category_months do, so TotalMinor can be zero or
+// negative. FlowClasses are the classes of agent.cash_flows to count; empty means spending for
+// "out" and income and refund for "in". ExcludePotTransfers matters only when FlowClasses is empty:
+// false adds the pot transfers (class internal, reason pot); nil means true. IncludePending counts
+// pending rows as well as settled ones. Limit is as for SearchParams.
 type SummaryParams struct {
 	GroupBy             string   `json:"group_by"`
 	From                string   `json:"from,omitempty"`
@@ -861,7 +865,9 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		return nil, false, err
 	}
 	rows, truncated, err := read(ctx, r, `
-		SELECT key, currency, sum(abs(amount_minor))::bigint AS total_minor, count(*)::bigint AS n
+		SELECT key, currency,
+		       sum(CASE WHEN $2::text = 'out' THEN -amount_minor ELSE amount_minor END)::bigint AS total_minor,
+		       count(*)::bigint AS n
 		FROM (
 		  SELECT c.currency, c.amount_minor,
 		         CASE $1::text
@@ -874,7 +880,12 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		         END AS key
 		  FROM agent.cash_flows c
 		  WHERE (c.status = 'settled' OR $7::boolean)
-		    AND (($2::text = 'out' AND c.amount_minor < 0) OR ($2::text = 'in' AND c.amount_minor > 0))
+		    AND (
+		      ($2::text = 'out' AND (c.flow_class IN ('spending', 'debt_repayment')
+		                             OR (c.flow_class NOT IN ('income', 'refund', 'borrowing') AND c.amount_minor < 0)))
+		      OR ($2::text = 'in' AND (c.flow_class IN ('income', 'refund', 'borrowing')
+		                               OR (c.flow_class NOT IN ('spending', 'debt_repayment') AND c.amount_minor > 0)))
+		    )
 		    AND ($3::date IS NULL OR c.txn_date >= $3)
 		    AND ($4::date IS NULL OR c.txn_date <= $4)
 		    AND ($5::text[] IS NULL OR c.account_slug = ANY($5))
