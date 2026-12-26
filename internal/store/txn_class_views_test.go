@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -165,4 +166,105 @@ func TestTxnClassOverridesOneTransaction(t *testing.T) {
 	if g := f.flows()["co_loan_out"]; g.class != "spending" || g.reason != "direction" {
 		t.Errorf("co_loan_out after the clear is %s/%s", g.class, g.reason)
 	}
+}
+
+// An opposite-sign txn_class override nets into its directional class across monthly_flows,
+// category_months and spending_summary alike, while bidirectional classes still split by sign.
+func TestOppositeSignTxnClassAgreesAcrossSummariesAndFlows(t *testing.T) {
+	f := newInsightFixture(t)
+	ctx := context.Background()
+
+	// Spending: -20000 + -15200 with a +1200 positive row overridden to spending => net 34000.
+	f.tx(itx{acct: "cur", key: "spend1", date: "2026-03-02", amt: -20000, desc: "SHOP CO", category: "groceries"})
+	f.tx(itx{acct: "cur", key: "spend2", date: "2026-03-03", amt: -15200, desc: "SHOP CO", category: "groceries"})
+	f.tx(itx{acct: "cur", key: "pos_spend", date: "2026-03-04", amt: 1200, desc: "SHOP CO", category: "groceries"})
+	f.txnClass("pos_spend", "spending", false, 1)
+
+	// Refund: +2500 card credit with a -600 negative row overridden to refund => net 1900.
+	f.tx(itx{acct: "cur", key: "ref1", date: "2026-03-05", amt: 2500, scheme: "mastercard", desc: "SHOP CO", category: "groceries"})
+	f.tx(itx{acct: "cur", key: "neg_refund", date: "2026-03-06", amt: -600, desc: "SHOP CO", category: "groceries"})
+	f.txnClass("neg_refund", "refund", false, 2)
+
+	// Income: +50000 with a -1000 negative row overridden to income => net 49000.
+	f.tx(itx{acct: "cur", key: "inc1", date: "2026-03-07", amt: 50000, desc: "EMPLOYER CO"})
+	f.tx(itx{acct: "cur", key: "neg_inc", date: "2026-03-08", amt: -1000, desc: "EMPLOYER CO"})
+	f.txnClass("neg_inc", "income", false, 3)
+
+	// Debt repayment: -4000 with a +500 positive row overridden to debt_repayment => net 3500.
+	f.tx(itx{acct: "cur", key: "debt1", date: "2026-03-09", amt: -4000, desc: "LENDER CO"})
+	f.tx(itx{acct: "cur", key: "pos_debt", date: "2026-03-10", amt: 500, desc: "LENDER CO"})
+	f.txnClass("debt1", "debt_repayment", false, 4)
+	f.txnClass("pos_debt", "debt_repayment", false, 5)
+
+	// Borrowing: +10000 with a -2000 negative row overridden to borrowing => net 8000.
+	f.tx(itx{acct: "cur", key: "bor1", date: "2026-03-11", amt: 10000, desc: "LOAN CO"})
+	f.tx(itx{acct: "cur", key: "neg_bor", date: "2026-03-12", amt: -2000, desc: "LOAN CO"})
+	f.txnClass("bor1", "borrowing", false, 6)
+	f.txnClass("neg_bor", "borrowing", false, 7)
+
+	// Bidirectional own_external rows: must still split by sign under out and in.
+	f.tx(itx{acct: "cur", key: "own_out", date: "2026-03-13", amt: -5000, desc: "EXT BANK"})
+	f.tx(itx{acct: "cur", key: "own_in", date: "2026-03-14", amt: 3000, desc: "EXT BANK"})
+	f.txnClass("own_out", "own_external", false, 8)
+	f.txnClass("own_in", "own_external", false, 9)
+
+	// Check monthly_flows totals.
+	var income, refund, borrowing, spending, debt int64
+	if err := f.q.QueryRow(ctx, `SELECT income_minor, refund_minor, borrowing_minor, spending_minor, debt_repayment_minor
+		FROM agent.monthly_flows WHERE month = '2026-03' AND scope = 'personal' AND currency = 'GBP' AND status = 'settled'`).
+		Scan(&income, &refund, &borrowing, &spending, &debt); err != nil {
+		t.Fatal(err)
+	}
+	if income != 49000 || refund != 1900 || borrowing != 8000 || spending != 34000 || debt != 3500 {
+		t.Fatalf("monthly_flows = income %d refund %d borrowing %d spending %d debt %d, want 49000 1900 8000 34000 3500",
+			income, refund, borrowing, spending, debt)
+	}
+
+	// Check category_months agrees with monthly_flows.
+	var catSpend, catCount int64
+	if err := f.q.QueryRow(ctx, `SELECT spending_minor, txn_count FROM agent.category_months
+		WHERE month = '2026-03' AND scope = 'personal' AND currency = 'GBP' AND category = 'groceries'`).
+		Scan(&catSpend, &catCount); err != nil {
+		t.Fatal(err)
+	}
+	if catSpend != 34000 || catCount != 3 {
+		t.Fatalf("category_months groceries = %d (%d rows), want 34000 (3 rows)", catSpend, catCount)
+	}
+
+	// Check spending_summary agrees with monthly_flows and category_months.
+	r := f.reader()
+	g := func(key string, total, n int64) store.SummaryGroup {
+		return store.SummaryGroup{Key: key, Currency: "GBP", TotalMinor: total, Count: n}
+	}
+	check := func(name string, p store.SummaryParams, want ...store.SummaryGroup) {
+		t.Helper()
+		got, truncated, err := r.SpendingSummary(ctx, p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(got, want) || truncated {
+			t.Errorf("%s:\n got  %+v (truncated %v)\n want %+v", name, got, truncated, want)
+		}
+	}
+
+	check("default out by month", store.SummaryParams{GroupBy: store.GroupMonth},
+		g("2026-03", 34000, 3))
+	check("default out by category", store.SummaryParams{GroupBy: store.GroupCategory},
+		g("groceries", 34000, 3))
+	check("out debt_repayment", store.SummaryParams{GroupBy: store.GroupMonth, FlowClasses: []string{"debt_repayment"}},
+		g("2026-03", 3500, 2))
+	check("in refund", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionIn, FlowClasses: []string{"refund"}},
+		g("2026-03", 1900, 2))
+	check("in default (income + refund)", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionIn},
+		g("2026-03", 50900, 4))
+	check("in borrowing", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionIn, FlowClasses: []string{"borrowing"}},
+		g("2026-03", 8000, 2))
+	check("bidirectional own_external out", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionOut, FlowClasses: []string{"own_external"}},
+		g("2026-03", 5000, 1))
+	check("bidirectional own_external in", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionIn, FlowClasses: []string{"own_external"}},
+		g("2026-03", 3000, 1))
+	// An opposite-sign override belongs to its class's side only and is not double-counted on the
+	// opposite direction.
+	check("out refund stays empty", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionOut, FlowClasses: []string{"refund"}})
+	check("in spending stays empty", store.SummaryParams{GroupBy: store.GroupMonth, Direction: store.DirectionIn, FlowClasses: []string{"spending"}})
 }

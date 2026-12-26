@@ -914,3 +914,91 @@ func TestFinanceProfileWithNoData(t *testing.T) {
 		t.Errorf("cash flow on empty: %+v %v", cf, err)
 	}
 }
+
+func TestCashFlowCurrentMonthAndMultiAccountScopes(t *testing.T) {
+	r := newRecFix(t)
+	ctx := context.Background()
+
+	// Settled business spending in the current month.
+	r.tx(itx{acct: "biz", key: "cur_biz", date: r.at(0), amt: -300, desc: "Cur Biz", category: "groceries"})
+
+	// A multi-account recurring series paid across personal (cur) and joint accounts: its
+	// upcoming_payments row has account_slug NULL and a non-null series_key.
+	for i, off := range steps(4, 30, -10) {
+		acct := "cur"
+		if i >= 2 {
+			acct = "joint"
+		}
+		r.tx(itx{acct: acct, key: fmt.Sprintf("multi/%d", i), date: r.at(off), amt: -1200, desc: "Multi Stream"})
+	}
+	// A standing order with no linked account: account_slug NULL and series_key NULL. It must stay
+	// under any scope filter because it has no known account.
+	r.standingOrder("unlinked", nil, 5, 1100, false)
+
+	// Confirm the fixture actually produces both NULL-account_slug shapes in upcoming_payments.
+	var multiRows, unlinkedRows int
+	if err := r.q.QueryRow(ctx, `SELECT count(*) FROM agent.upcoming_payments
+		WHERE payee_name = 'Multi Stream' AND account_slug IS NULL AND series_key IS NOT NULL`).Scan(&multiRows); err != nil || multiRows == 0 {
+		t.Fatalf("setup: expected multi-account upcoming row with null account_slug and non-null series_key, got %d (%v)", multiRows, err)
+	}
+	if err := r.q.QueryRow(ctx, `SELECT count(*) FROM agent.upcoming_payments
+		WHERE payee_name = 'MADE UP PAYEE' AND account_slug IS NULL AND series_key IS NULL`).Scan(&unlinkedRows); err != nil || unlinkedRows == 0 {
+		t.Fatalf("setup: expected unlinked standing order row with null account_slug and null series_key, got %d (%v)", unlinkedRows, err)
+	}
+
+	rdr := r.reader()
+	curMonth := r.today.Format("2006-01")
+	nextMonth := time.Date(r.today.Year(), r.today.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
+
+	// from_month equal to the current month with to_month omitted must return current-month rows,
+	// not a silent empty inverted range.
+	cfCur, truncated, err := rdr.CashFlow(ctx, store.CashFlowParams{FromMonth: curMonth, Scopes: []string{"business"}})
+	if err != nil || truncated {
+		t.Fatalf("CashFlow(from_month=%s): %v (truncated %v)", curMonth, err, truncated)
+	}
+	if len(cfCur.Months) != 1 || cfCur.Months[0].Month != curMonth || cfCur.Months[0].SpendingMinor != 300 {
+		t.Errorf("from_month = current month without to_month: got %+v, want 1 row for %s with spending 300", cfCur.Months, curMonth)
+	}
+
+	// from_month in the future with to_month omitted is past the resolved default to_month and
+	// must fail as invalid input rather than silently returning empty.
+	_, _, err = rdr.CashFlow(ctx, store.CashFlowParams{FromMonth: nextMonth})
+	invalid(t, "future from_month without to_month", err)
+
+	hasPayee := func(up []store.UpcomingPayment, name string) bool {
+		for _, u := range up {
+			if u.PayeeName == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// A multi-account personal+joint series must not leak into business scope, while the standing
+	// order with no known account stays.
+	biz, _, err := rdr.CashFlow(ctx, store.CashFlowParams{Scopes: []string{"business"}})
+	if err != nil {
+		t.Fatalf("CashFlow(business): %v", err)
+	}
+	if hasPayee(biz.Upcoming, "Multi Stream") {
+		t.Errorf("business upcoming leaked personal+joint multi-account series: %+v", biz.Upcoming)
+	}
+	if !hasPayee(biz.Upcoming, "MADE UP PAYEE") {
+		t.Errorf("business upcoming dropped row with no known account: %+v", biz.Upcoming)
+	}
+
+	// Each scope that owns an account of the multi-account series still sees it, alongside the
+	// unlinked standing order.
+	for _, sc := range []string{"personal", "joint"} {
+		got, _, err := rdr.CashFlow(ctx, store.CashFlowParams{Scopes: []string{sc}})
+		if err != nil {
+			t.Fatalf("CashFlow(%s): %v", sc, err)
+		}
+		if !hasPayee(got.Upcoming, "Multi Stream") {
+			t.Errorf("%s upcoming missed multi-account series: %+v", sc, got.Upcoming)
+		}
+		if !hasPayee(got.Upcoming, "MADE UP PAYEE") {
+			t.Errorf("%s upcoming dropped row with no known account: %+v", sc, got.Upcoming)
+		}
+	}
+}

@@ -228,6 +228,40 @@ func TestBalanceCheckNeedsTwoEqualReadingsInOneRun(t *testing.T) {
 	}
 }
 
+func TestBalanceCheckSkipsFailedRetryInRun(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.accounts(fAcc{ID: "acc_1", Type: "current"})
+	e.respond(e.fetch(1, "acc_1", nil), "/transactions", body(fBody{Transactions: []json.RawMessage{
+		txn("tx_1", "acc_1", 1000, jan5), txn("tx_2", "acc_1", -250, jan5)}}))
+	accID := wantAccountID(fakeSource, "acc_1")
+
+	// Run 5: only a failed attempt precedes the sole 200 reading, so the check must not run.
+	f5 := e.fetch(5, "acc_1", nil)
+	e.respondAs(f5, fakeSource, "/balance", 500, `{"code":"internal_error"}`)
+	e.respond(f5, "/balance", body(fBody{Balances: []fBal{{Account: "acc_1", Balance: 750}}}))
+	e.catchUp()
+	if r := e.recon(accID); r.LastCheckAt != nil || r.LastCheckOK != nil {
+		t.Fatalf("checked with no earlier 2xx reading in run: %+v", r)
+	}
+
+	// Run 6: opening 200, then the closing call fails (500 and 429) before succeeding with 200.
+	// The previous-reading lookup must pass over the failed attempts and confirm against the
+	// opening 200 reading.
+	e.balance(6, "acc_1", 750)
+	f6Close := e.fetch(6, "acc_1", nil)
+	e.respondAs(f6Close, fakeSource, "/balance", 500, `{"code":"internal_error"}`)
+	e.respondAs(f6Close, fakeSource, "/balance", 429, `{"code":"rate_limited"}`)
+	e.respond(f6Close, "/balance", body(fBody{Balances: []fBal{{Account: "acc_1", Balance: 750}}}))
+	at := e.clock
+	e.catchUp()
+	r := e.recon(accID)
+	if r.LastCheckAt == nil || !r.LastCheckAt.Equal(at) || r.LastCheckOK == nil || !*r.LastCheckOK ||
+		r.LastDiffMinor == nil || *r.LastDiffMinor != 0 || r.LastPassAt == nil || !r.LastPassAt.Equal(at) {
+		t.Fatalf("retried closing balance did not run the check: %+v", r)
+	}
+}
+
 func TestDifferingReadingsLeaveReconciliationUnchanged(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
