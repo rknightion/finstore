@@ -650,3 +650,42 @@ func TestPensionSummaryIncomeAndCorporateActionsByTaxYear(t *testing.T) {
 		t.Errorf("filtered = %+v", filtered.TaxYears)
 	}
 }
+
+// pension_summary groups tax_years by the account's currency even when events print in foreign
+// currencies, because cash_minor and flow_minor are always in the account's currency.
+func TestPensionSummaryForeignCurrencyEventsUseAccountCurrency(t *testing.T) {
+	e := newViewEnv(t)
+	ctx := context.Background()
+	e.platform("ft", ledger.ProviderFreetrade)
+
+	eurBuy := viewEvent(ledger.ProductSIPP, "B1", ledger.EventBuy, "2030-07-01", "2030-07-03", 0, 0)
+	eurBuy.InstrumentKey, eurBuy.InstrumentName, eurBuy.Units = "IE0000000003", "Sample ETF (IE0000000003)", "1.0000"
+	eurBuy.GrossMinor, eurBuy.Currency = -10000, "EUR"
+
+	usdDiv := viewEvent(ledger.ProductSIPP, "D1", ledger.EventIncome, "2030-08-01", "", 0, 7800)
+	usdDiv.GrossMinor, usdDiv.Currency = 10000, "USD"
+
+	e.invest("ft", viewFreetradeFormat, ledger.InvestmentResult{
+		Kind:     ledger.InvestmentKindLedger,
+		Accounts: viewAccounts(ledger.ProductSIPP, ledger.ProductSIPP),
+		RowCount: 3,
+		Events: []ledger.InvestmentEventRec{
+			viewEvent(ledger.ProductSIPP, "C1", ledger.EventContribution, "2030-05-01", "", 50000, 50000),
+			eurBuy,
+			usdDiv,
+		},
+	})
+
+	s, truncated, err := e.reader.PensionSummary(ctx, store.PensionSummaryParams{Accounts: []string{"ft"}})
+	if err != nil || truncated {
+		t.Fatalf("PensionSummary: %v truncated %v", err, truncated)
+	}
+	if len(s.TaxYears) != 1 {
+		t.Fatalf("got %d tax years %+v, want 1", len(s.TaxYears), s.TaxYears)
+	}
+	g := s.TaxYears[0]
+	if g.AccountSlug != "ft-sipp" || g.TaxYear != "2030-31" || g.Currency != "GBP" ||
+		g.PaidInMinor != 50000 || g.IncomeMinor != 7800 || g.TransfersOutMinor == nil || *g.TransfersOutMinor != 0 {
+		t.Errorf("tax year = %+v, want ft-sipp 2030-31 GBP paid_in=50000 income=7800", g)
+	}
+}
