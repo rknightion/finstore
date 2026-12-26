@@ -99,12 +99,19 @@ jobs:
     with:
       enforce: true
 
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read # compares dependency changes in the pull request
+      pull-requests: write # posts the dependency review summary
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [build-test, docker-build, privacy-sweep, zizmor]
+    needs: [build-test, docker-build, privacy-sweep, zizmor, dependency-review]
     steps:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1
@@ -115,6 +122,7 @@ jobs:
         env:
           PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
           ZIZMOR: ${{ needs.zizmor.result }}
+          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
         run: |
           if [[ "$PRIVACY_SWEEP" != "success" ]]; then
             echo "privacy-sweep: ${PRIVACY_SWEEP}; must pass on a pull request"
@@ -122,5 +130,9 @@ jobs:
           fi
           if [[ "$ZIZMOR" != "success" ]]; then
             echo "zizmor: ${ZIZMOR}; must pass on a pull request"
+            exit 1
+          fi
+          if [[ "$DEPENDENCY_REVIEW" != "success" ]]; then
+            echo "dependency-review: ${DEPENDENCY_REVIEW}; must pass on a pull request"
             exit 1
           fi
