@@ -1073,7 +1073,7 @@ func decodeInvestmentRow(rows pgx.Rows, _ *pgtype.Map) (investmentRow, error) {
 // investmentTargetsSQL selects the investment child accounts the slugs in $1 name, a platform's slug
 // naming all of its children. A null $1 selects every child.
 const investmentTargetsSQL = `
-	SELECT a.slug, substr(a.source, length('investment:') + 1) AS provider, r.method
+	SELECT a.slug, substr(a.source, length('investment:') + 1) AS provider, r.method, a.currency
 	FROM core.account a
 	JOIN core.account platform ON platform.id = a.parent_id
 	JOIN core.reconciliation r ON r.account_id = a.id
@@ -1186,7 +1186,7 @@ var pensionSummarySQL = `
 	WITH target AS (` + investmentTargetsSQL + `
 	),
 	ev AS (
-	  SELECT e.account_slug, e.event_type, e.flow_minor, e.cash_minor, e.currency,
+	  SELECT e.account_slug, e.event_type, e.flow_minor, e.cash_minor, t.currency,
 	         ` + taxYearOf("e.effective_date") + ` AS ty
 	  FROM agent.investment_events e
 	  JOIN target t ON t.slug = e.account_slug
