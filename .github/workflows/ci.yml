@@ -25,11 +25,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+        uses: rknightion/.github/.github/actions/docs-check@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       # This job runs the tests, so it owns the Go build cache and is the only one that saves it, at
       # most once a day on main. Pull requests restore it. The action adds -count=1 to GOFLAGS, and
       # -mod=readonly while GOFLAGS is unset.
-      - uses: rknightion/.github/.github/actions/setup-go@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+      - uses: rknightion/.github/.github/actions/setup-go@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
         with:
           scope: test
           save: 'true'
@@ -55,7 +55,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-18
           echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
-      - uses: rknightion/.github/.github/actions/setup-uv@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+      - uses: rknightion/.github/.github/actions/setup-uv@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       - run: uv sync --locked
       - run: just check </dev/null
       - name: Save tbls cache
@@ -98,7 +98,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
 
   # Enforce zizmor findings on pull requests; push to main runs diagnostic SARIF in zizmor.yml.
   # Caller permissions include security-events: write and actions: read because the reusable
@@ -110,7 +110,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/zizmor.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
     with:
       enforce: true
 
@@ -119,7 +119,7 @@ jobs:
     permissions:
       contents: read # compares dependency changes in the pull request
       pull-requests: write # posts the dependency review summary
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
 
   ci-success:
     name: ci-success
