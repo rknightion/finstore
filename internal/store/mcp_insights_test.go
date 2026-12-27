@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -170,7 +171,7 @@ type estate struct {
 }
 
 func (e *estate) track(x itx) {
-	if x.status == "declined" {
+	if x.status != "" && x.status != "settled" {
 		return
 	}
 	d := d(x.date)
@@ -1000,5 +1001,89 @@ func TestCashFlowCurrentMonthAndMultiAccountScopes(t *testing.T) {
 		if !hasPayee(got.Upcoming, "MADE UP PAYEE") {
 			t.Errorf("%s upcoming dropped row with no known account: %+v", sc, got.Upcoming)
 		}
+	}
+}
+
+func TestFinanceProfileSpanExcludesPending(t *testing.T) {
+	t.Run("pending outside settled range", func(t *testing.T) {
+		f := newInsightFixture(t)
+		f.tx(itx{acct: "cur", key: "s1", date: "2026-05-01", amt: -1000, desc: "Settled A"})
+		f.tx(itx{acct: "cur", key: "s2", date: "2026-05-10", amt: -2000, desc: "Settled B"})
+		f.tx(itx{acct: "cur", key: "p_early", date: "2020-01-01", amt: -500, status: "pending", desc: "Pending Early"})
+		f.tx(itx{acct: "cur", key: "p_late", date: "2099-01-01", amt: -500, status: "pending", desc: "Pending Late"})
+
+		p, truncated, err := f.reader().FinanceProfile(t.Context(), store.FinanceProfileParams{})
+		if err != nil || truncated {
+			t.Fatalf("FinanceProfile: %v (truncated %v)", err, truncated)
+		}
+		if p.Span.FirstDate == nil || *p.Span.FirstDate != "2026-05-01" || p.Span.LastDate == nil || *p.Span.LastDate != "2026-05-10" {
+			t.Errorf("span = %+v, want 2026-05-01 to 2026-05-10 (settled only)", p.Span)
+		}
+	})
+
+	t.Run("pending only", func(t *testing.T) {
+		f := newInsightFixture(t)
+		f.tx(itx{acct: "cur", key: "p_only", date: "2026-05-01", amt: -500, status: "pending", desc: "Pending Only"})
+
+		p, truncated, err := f.reader().FinanceProfile(t.Context(), store.FinanceProfileParams{})
+		if err != nil || truncated {
+			t.Fatalf("FinanceProfile: %v (truncated %v)", err, truncated)
+		}
+		if p.Span.FirstDate != nil || p.Span.LastDate != nil {
+			t.Errorf("span = %+v, want nil first/last date on pending-only ledger", p.Span)
+		}
+	})
+}
+
+func TestSpendingSummaryDistinctPayeesSameName(t *testing.T) {
+	f := newInsightFixture(t)
+	f.setting("mg:grp_sa", "Synth Store", "", "", "", nil, 100)
+	f.setting("mg:grp_sb", "Synth Store", "", "", "", nil, 101)
+	f.setting("mg:grp_sc", "Synth Store", "", "", "", nil, 102)
+	f.tx(itx{acct: "cur", key: "sa", date: "2026-05-01", amt: -1500, desc: "ALPHA CO", detail: merchantDetail("grp_sa", "Alpha Co")})
+	f.tx(itx{acct: "cur", key: "sb", date: "2026-05-02", amt: -3500, desc: "BETA CO", detail: merchantDetail("grp_sb", "Beta Co")})
+	f.tx(itx{acct: "cur", key: "sc", date: "2026-05-03", amt: -3500, desc: "GAMMA CO", detail: merchantDetail("grp_sc", "Gamma Co")})
+
+	r := f.reader()
+	ctx := t.Context()
+
+	got, truncated, err := r.SpendingSummary(ctx, store.SummaryParams{GroupBy: store.GroupPayee})
+	if err != nil || truncated {
+		t.Fatalf("SpendingSummary(payee): %v (truncated %v)", err, truncated)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Key        string `json:"key"`
+		PayeeID    string `json:"payee_id"`
+		Currency   string `json:"currency"`
+		TotalMinor int64  `json:"total_minor"`
+		Count      int64  `json:"count"`
+	}
+	var decoded []row
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	want := []row{
+		{Key: "Synth Store", PayeeID: "mg:grp_sb", Currency: "GBP", TotalMinor: 3500, Count: 1},
+		{Key: "Synth Store", PayeeID: "mg:grp_sc", Currency: "GBP", TotalMinor: 3500, Count: 1},
+		{Key: "Synth Store", PayeeID: "mg:grp_sa", Currency: "GBP", TotalMinor: 1500, Count: 1},
+	}
+	if !slices.Equal(decoded, want) {
+		t.Errorf("payee summary = %+v, want %+v", decoded, want)
+	}
+
+	acct, truncated, err := r.SpendingSummary(ctx, store.SummaryParams{GroupBy: store.GroupAccount})
+	if err != nil || truncated {
+		t.Fatalf("SpendingSummary(account): %v (truncated %v)", err, truncated)
+	}
+	acctRaw, err := json.Marshal(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(acctRaw), "payee_id") {
+		t.Errorf("non-payee grouping unexpectedly emitted payee_id: %s", acctRaw)
 	}
 }

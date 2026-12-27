@@ -705,6 +705,13 @@ func (f *insightFixture) flowTxns() {
 	f.tx(itx{acct: "card", key: "held_credit", date: "2026-03-27", amt: 7700, desc: "PAYMENT RECEIVED THANK YOU"})
 	f.tx(itx{acct: "cur", key: "xheld_out", date: "2026-03-27", amt: -7800, cp: "Joint", detail: cpDetail("account_id", "acc_joint")})
 	f.tx(itx{acct: "card", key: "xheld_credit", date: "2026-03-27", amt: 7800, desc: "PAYMENT RECEIVED THANK YOU"})
+	// A named card credit must only pair with its named account, never with an unrelated same-amount
+	// debit on another held account.
+	f.tx(itx{acct: "cur", key: "cc_named_cur", date: "2026-03-28", amt: -5000, desc: "CARD REPAYMENT"})
+	f.tx(itx{acct: "sav", key: "cc_named_sav", date: "2026-03-28", amt: -5000, desc: "BICYCLE SHOP"})
+	f.tx(itx{acct: "card", key: "cc_named_in", date: "2026-03-28", amt: 5000, desc: "PAYMENT RECEIVED THANK YOU", cp: "Current", detail: cpDetail("account_id", "acc_cur")})
+	f.tx(itx{acct: "sav", key: "cc_other_sav", date: "2026-03-29", amt: -7500, desc: "BOOKSHOP"})
+	f.tx(itx{acct: "card", key: "cc_other_in", date: "2026-03-29", amt: 7500, desc: "PAYMENT RECEIVED THANK YOU", cp: "Current", detail: cpDetail("account_id", "acc_cur")})
 
 	// Rule 5, in each direction.
 	f.tx(itx{acct: "cur", key: "inv_out", date: "2026-03-05", amt: -1000, desc: "BROKER CO"})
@@ -810,6 +817,9 @@ func TestFlowClasses(t *testing.T) {
 		"two_out": {"spending", "direction", ""}, "two_in_named": {"internal", "own_account", ""}, "two_in_plain": {"refund", "card_credit", ""},
 		"held_out": {"internal", "own_account", ""}, "held_credit": {"refund", "card_credit", ""},
 		"xheld_out": {"scope_transfer", "own_account", ""}, "xheld_credit": {"refund", "card_credit", ""},
+		"cc_named_cur": {"internal", "paired", "cc_named_in"}, "cc_named_sav": {"spending", "direction", ""},
+		"cc_named_in":  {"internal", "own_account", ""},
+		"cc_other_sav": {"spending", "direction", ""}, "cc_other_in": {"internal", "own_account", ""},
 
 		"inv_out": {"investment", "rule", ""}, "inv_in": {"investment", "rule", ""},
 		"inc_neg": {"spending", "direction", ""}, "inc_pos": {"income", "rule", ""},
