@@ -97,13 +97,6 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 				curDay = curDay.AddDate(0, 0, gap)
 			}
 			nTxns := rapid.IntRange(1, 5).Draw(rt, "nTxns")
-			if d == 0 {
-				// Day 0 has no prior closing balance; constrain it to one transaction so its
-				// opening balance is uniquely determined (checkDays picks the smallest fitting
-				// opening greedily on day 0). Subsequent days exercise arbitrary multi-row
-				// permutations including zero-sum same-day refunds.
-				nTxns = 1
-			}
 			dayRows := make([]store.DayRow, 0, nTxns)
 			for range nTxns {
 				amt := rapid.Int64Range(-50_000, 50_000).Draw(rt, "amount")
@@ -176,6 +169,28 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCheckDaysAmbiguousOpening(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2030, time.January, d, 0, 0, 0, 0, time.UTC) }
+	// Day 1: opening 1100.00, -100 -> 1000, +100 -> 1100 (reachable closings {1000, 1100}).
+	// Day 2: -100 -> 1000, +50 -> 1050, +100 -> 1150 (sum +50; reachable {1050, 1150}).
+	// Day 3: -50 -> 1100.00 resolves to the higher branch.
+	rows := []store.DayRow{
+		{TxnDate: day(1), AmountMinor: -10000, Content: dayRowJSON(100000, true)},
+		{TxnDate: day(1), AmountMinor: 10000, Content: dayRowJSON(110000, true)},
+		{TxnDate: day(2), AmountMinor: -10000, Content: dayRowJSON(100000, true)},
+		{TxnDate: day(2), AmountMinor: 5000, Content: dayRowJSON(105000, true)},
+		{TxnDate: day(2), AmountMinor: 10000, Content: dayRowJSON(115000, true)},
+		{TxnDate: day(3), AmountMinor: -5000, Content: dayRowJSON(110000, true)},
+	}
+	failing, newest, _ := checkDays(groupDays(rows))
+	if len(failing) != 0 {
+		t.Fatalf("failing = %v, want none", failing)
+	}
+	if newest == nil || !newest.Equal(day(3)) {
+		t.Fatalf("newest = %v, want %v", newest, day(3))
+	}
 }
 
 func sortStatements(stmts []store.Statement) []store.Statement {

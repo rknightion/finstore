@@ -89,6 +89,98 @@ func TestFirstDayPassesWithAnyFittingOpeningBalance(t *testing.T) {
 	}
 }
 
+// A same-day zero-net pair on the first day makes both balances reachable as the day's close;
+// all reachable closing balances must carry forward so later days and the bank balance match.
+func TestAmbiguousOpeningCarriesAllReachableClosingBalances(t *testing.T) {
+	t.Parallel()
+
+	t.Run("first day matches higher closing balance before day 2 arrives", func(t *testing.T) {
+		t.Parallel()
+		e := lloydsEnv(t)
+		// Opening 1100.00: -100.00 -> 1000.00, +100.00 -> 1100.00 (closes at 1100.00).
+		// Both 1000.00 and 1100.00 are reachable; reading 1100.00 must match with diff 0.
+		e.lloydsRows(2,
+			lloydsRow("r1", "2030-01-01", -10000, "1000.00"),
+			lloydsRow("r2", "2030-01-01", 10000, "1100.00"),
+		)
+		e.lloydsBalance(2, 110000)
+		e.catchUp()
+		e.lloydsBalance(3, 110000)
+		e.catchUp()
+		r := e.lloydsRecon()
+		if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 ||
+			r.LastDiffMinor == nil || *r.LastDiffMinor != 0 {
+			t.Fatalf("reconciliation %+v", r)
+		}
+	})
+
+	t.Run("day 2 resolves day 1 zero-net ambiguity", func(t *testing.T) {
+		t.Parallel()
+		e := lloydsEnv(t)
+		e.lloydsRows(2,
+			lloydsRow("r1", "2030-01-01", -10000, "1000.00"),
+			lloydsRow("r2", "2030-01-01", 10000, "1100.00"),
+			lloydsRow("r3", "2030-01-02", -20000, "900.00"),
+		)
+		e.lloydsBalance(2, 90000)
+		e.catchUp()
+		r := e.lloydsRecon()
+		if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
+			!sameDay(r.ReconciledThrough, date("2030-01-02")) ||
+			r.LastDiffMinor == nil || *r.LastDiffMinor != 0 {
+			t.Fatalf("reconciliation %+v", r)
+		}
+	})
+
+	t.Run("multi-day propagation across ambiguous days before resolving on day 3", func(t *testing.T) {
+		t.Parallel()
+		e := lloydsEnv(t)
+		// Day 1: opening 1100.00, -100 -> 1000, +100 -> 1100. Reachable: {1000.00, 1100.00}.
+		// Day 2: -100 -> 1000, +50 -> 1050, +100 -> 1150 (sum +50.00).
+		// Both 1000+50=1050 and 1100+50=1150 appear in day 2's running balances.
+		// Day 3: -50 -> 1100.00 resolves to 1150.00 - 50.00 = 1100.00.
+		e.lloydsRows(2,
+			lloydsRow("r1", "2030-01-01", -10000, "1000.00"),
+			lloydsRow("r2", "2030-01-01", 10000, "1100.00"),
+			lloydsRow("r3", "2030-01-02", -10000, "1000.00"),
+			lloydsRow("r4", "2030-01-02", 5000, "1050.00"),
+			lloydsRow("r5", "2030-01-02", 10000, "1150.00"),
+			lloydsRow("r6", "2030-01-03", -5000, "1100.00"),
+		)
+		e.lloydsBalance(2, 110000)
+		e.catchUp()
+		r := e.lloydsRecon()
+		if r.LastCheckOK == nil || !*r.LastCheckOK || r.BreakCount != 0 || r.FailedOn != nil ||
+			!sameDay(r.ReconciledThrough, date("2030-01-03")) ||
+			r.LastDiffMinor == nil || *r.LastDiffMinor != 0 {
+			t.Fatalf("reconciliation %+v", r)
+		}
+	})
+
+	t.Run("ambiguous opening after a failing day", func(t *testing.T) {
+		t.Parallel()
+		e := lloydsEnv(t)
+		e.lloydsRows(2,
+			lloydsRow("r1", "2030-01-01", 100000, "1000.00"),
+			// Day 2 fails (1000 - 100 != 800).
+			lloydsRow("r2", "2030-01-02", -10000, "800.00"),
+			// Day 3 starts fresh with an ambiguous zero-net pair: {1000.00, 1100.00}.
+			lloydsRow("r3", "2030-01-03", -10000, "1000.00"),
+			lloydsRow("r4", "2030-01-03", 10000, "1100.00"),
+			// Day 4 resolves to 1100.00 - 200.00 = 900.00.
+			lloydsRow("r5", "2030-01-04", -20000, "900.00"),
+		)
+		e.lloydsBalance(2, 90000)
+		e.catchUp()
+		r := e.lloydsRecon()
+		if r.BreakCount != 1 || !sameDay(r.FailedOn, date("2030-01-02")) ||
+			!sameDay(r.ReconciledThrough, date("2030-01-01")) ||
+			r.LastDiffMinor == nil || *r.LastDiffMinor != 0 {
+			t.Fatalf("reconciliation %+v", r)
+		}
+	})
+}
+
 func TestFailingDayIsAMismatchNamingItsDate(t *testing.T) {
 	t.Parallel()
 	e := lloydsEnv(t)
