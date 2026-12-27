@@ -29,7 +29,7 @@ setup: _install-golangci-lint
 # Prepare the tools and compile the race-enabled test binaries without running them.
 cloud-bootstrap: setup
     GOBIN={{ tools_dir }} go install golang.org/x/vuln/cmd/govulncheck@{{ govulncheck_version }}
-    scratch="$(mktemp -d)"; trap 'rm -rf "$scratch"' EXIT; go test -c -race -o "$scratch/" ./...
+    scratch="$(mktemp -d)"; trap 'rm -rf "$scratch"' EXIT; CGO_ENABLED=1 go test -c -race -o "$scratch/" ./...
 
 [private]
 _install-golangci-lint:
@@ -78,7 +78,7 @@ vet:
 [group('check')]
 [no-exit-message]
 test filter="":
-    if [ -n "{{ filter }}" ]; then go test -race -run '{{ filter }}' ./...; else go test -race ./...; fi
+    if [ -n "{{ filter }}" ]; then CGO_ENABLED=1 go test -race -run '{{ filter }}' ./...; else CGO_ENABLED=1 go test -race ./...; fi
 
 # Fail if go.mod or go.sum are untidy
 [group('check')]
