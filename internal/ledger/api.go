@@ -651,16 +651,18 @@ func (a *applier) fetchComplete(ctx context.Context, fc *store.FetchComplete) er
 // its latest version's content (rows carry a date and no time, so a day's rows have no known
 // order):
 //
-//   - A day passes when its opening balance plus the sum of its amounts equals one of its running
-//     balances, which is then its closing balance. Its opening balance is the previous day's
-//     closing balance; on the first day of history, or after a day that failed, it is any value
-//     that some row's balance before (its running balance minus its amount) gives and that fits.
+//   - A day passes when at least one candidate opening balance plus the sum of its amounts equals
+//     one of its running balances; every such result is a reachable closing balance for that day.
+//     The candidate opening balances are the previous day's reachable closing balances, or on the
+//     first day of history or after a day that failed, every value that some row's balance before
+//     (its running balance minus its amount) gives.
 //   - break_count is the number of failing days, failed_on the earliest, and reconciled_through
 //     the day before it, else the newest day.
-//   - The newest closing balance (0 with no rows) is compared with the reading. The difference is
-//     recorded in last_diff_minor; it fails the check only when the previous check recorded the
-//     same non-zero difference and it is not the accepted one, because the reading and the
-//     transactions call are moments apart.
+//   - The newest day's reachable closing balances ({0} with no rows) are compared with the
+//     reading, preferring an exact match, then the accepted difference, then the closest closing
+//     balance. The chosen difference is recorded in last_diff_minor; it fails the check only when
+//     the previous check recorded the same non-zero difference and it is not the accepted one,
+//     because the reading and the transactions call are moments apart.
 //
 // last_check_ok is no failing day and a passing comparison (and no shared bank reference).
 func (a *applier) runningBalanceCheck(ctx context.Context, acc store.Account, at time.Time, b BalanceRec) error {
@@ -675,12 +677,12 @@ func (a *applier) runningBalanceCheck(ctx context.Context, acc store.Account, at
 	if err != nil {
 		return err
 	}
-	failing, newest, closing := checkDays(groupDays(rows))
+	failing, newest, closings := checkDays(groupDays(rows))
 
 	var diff *int64
 	balanceOK := true
-	if closing != nil {
-		d := b.BalanceMinor - *closing
+	if len(closings) > 0 {
+		d := pickClosingDiff(closings, b.BalanceMinor, rec.AcceptedDiffMinor)
 		diff = &d
 		confirmed := rec.LastDiffMinor != nil && *rec.LastDiffMinor == d
 		accepted := rec.AcceptedDiffMinor != nil && *rec.AcceptedDiffMinor == d
@@ -836,35 +838,64 @@ func runningBalance(content json.RawMessage) (int64, bool) {
 	return n, err == nil
 }
 
-// checkDays walks days in date order and returns the failing days, the newest day, and the
-// newest day's closing balance (nil when that day failed, 0 when there are no days).
-func checkDays(days []rbDay) (failing []time.Time, newest *time.Time, closing *int64) {
-	var prev *int64
-	for _, d := range days {
-		openings := []int64{}
-		if prev != nil {
-			openings = append(openings, *prev)
-		} else {
-			openings = append(openings, d.befores...)
-			slices.Sort(openings)
-		}
-		prev = nil
-		for _, o := range openings {
-			if c := o + d.sum; slices.Contains(d.afters, c) {
-				prev = &c
-				break
+// pickClosingDiff chooses the difference between balance and the best-matching reachable closing
+// balance in closings (non-empty): an exact match (0), then the accepted difference, then the
+// smallest difference by magnitude.
+func pickClosingDiff(closings []int64, balance int64, acceptedDiff *int64) int64 {
+	if slices.Contains(closings, balance) {
+		return 0
+	}
+	if acceptedDiff != nil {
+		for _, c := range closings {
+			if d := balance - c; d == *acceptedDiff {
+				return d
 			}
 		}
-		if prev == nil {
+	}
+	abs := func(x int64) uint64 {
+		if x < 0 {
+			return uint64(-x)
+		}
+		return uint64(x)
+	}
+	best := balance - closings[0]
+	for _, c := range closings[1:] {
+		if d := balance - c; abs(d) < abs(best) {
+			best = d
+		}
+	}
+	return best
+}
+
+// checkDays walks days in date order and returns the failing days, the newest day, and all
+// reachable closing balances of the newest day (empty when that day failed, {0} when there
+// are no days).
+func checkDays(days []rbDay) (failing []time.Time, newest *time.Time, closings []int64) {
+	for _, d := range days {
+		var openings []int64
+		if len(closings) > 0 {
+			openings = closings
+		} else {
+			openings = slices.Clone(d.befores)
+			slices.Sort(openings)
+			openings = slices.Compact(openings)
+		}
+		var next []int64
+		for _, o := range openings {
+			if c := o + d.sum; slices.Contains(d.afters, c) {
+				next = append(next, c)
+			}
+		}
+		closings = next
+		if len(closings) == 0 {
 			failing = append(failing, d.date)
 		}
 	}
 	if len(days) == 0 {
-		zero := int64(0)
-		return nil, nil, &zero
+		return nil, nil, []int64{0}
 	}
 	last := days[len(days)-1].date
-	return failing, &last, prev
+	return failing, &last, closings
 }
 
 // ParseMinor converts a decimal amount in major units, as a bank writes it in JSON ("-12.3",
