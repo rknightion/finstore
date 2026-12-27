@@ -79,28 +79,13 @@ Non-goals and boundaries:
 
 ## Quick start
 
-The [documentation](https://m7kni.io/finstore/) is the operator guide and [deploy/](deploy/) holds a
-working Docker Compose example using `ghcr.io/rknightion/finstore:main`, PostgreSQL and a Tailscale
-sidecar. Nothing should be reachable from the public internet - put a Tailscale sidecar or a
-private single-sign-on reverse proxy in front of port `8080`.
+Follow [Getting started](https://m7kni.io/finstore/getting-started/) to copy the Compose example
+from [deploy/](deploy/), prepare its environment files, initialise PostgreSQL and connect your
+first bank. The example puts the service behind Tailscale. Keep the service on a private
+network with a [front door that authenticates requests](https://m7kni.io/finstore/front-door/).
 
-Copy the files in `deploy/`, set your `FINSTORE_*` environment variables (including your Monzo
-OAuth client credentials and optional TrueLayer credentials), then initialise the database and
-start the service:
-
-```sh
-docker compose up -d finstore-db
-docker compose run --rm finstore-admin bootstrap
-docker compose run --rm finstore-admin migrate
-docker compose up -d finstore finstore-ts
-```
-
-Open the status page from your tailnet to connect Monzo (and TrueLayer if configured). Import
-statement or investment files from standard input:
-
-```sh
-docker exec -i finstore finstore import --account bank-joint --format halifax-pdf < statement.pdf
-```
+For accounts without an API connection, use the [statement import guide](https://m7kni.io/finstore/importing-statements/)
+or the [pension and investment import guide](https://m7kni.io/finstore/investment-accounts/).
 
 ## Querying the data
 
@@ -113,16 +98,10 @@ migrations by `just schema-docs` into [docs/schema/](docs/schema/README.md).
 
 ### AI agents over MCP
 
-`finstore serve` exposes a stateless Streamable HTTP MCP endpoint at `/mcp`, backed by the
-read-only `finstore_mcp` role and gated by a Tailscale app capability (`FINSTORE_MCP_APP_CAP`). It
-provides eleven read-only tools. Connect an MCP client on your tailnet (for example, Claude Code):
-
-```sh
-claude mcp add --transport http --scope user finstore https://<finance node MagicDNS name>/mcp
-```
-
-See [MCP server](https://m7kni.io/finstore/mcp/) for tailnet policy grants and security boundaries,
-and [The MCP tools](https://m7kni.io/finstore/mcp-tools/) for the tool contracts.
+`finstore serve` exposes a read-only Model Context Protocol endpoint at `/mcp`. It uses Streamable
+HTTP and requires the Tailscale app capability named in `FINSTORE_MCP_APP_CAP`. Follow the
+[MCP setup guide](https://m7kni.io/finstore/mcp/) to configure the tailnet grant and connect your
+client. See the [MCP tools reference](https://m7kni.io/finstore/mcp-tools/) for what clients can query.
 
 ## Development
 
