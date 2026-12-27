@@ -108,7 +108,7 @@ func (a adapter) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 	}
 	out := make([]SummaryGroup, len(rows))
 	for i, g := range rows {
-		out[i] = SummaryGroup{Key: g.Key, Currency: g.Currency, TotalMinor: g.TotalMinor, Count: g.Count}
+		out[i] = SummaryGroup{Key: g.Key, PayeeID: g.PayeeID, Currency: g.Currency, TotalMinor: g.TotalMinor, Count: g.Count}
 	}
 	return out, truncated, nil
 }

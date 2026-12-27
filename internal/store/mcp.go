@@ -810,10 +810,11 @@ type SummaryParams struct {
 
 // SummaryGroup is one row of SpendingSummary: a key and a currency, never summed across
 // currencies. Key is YYYY-MM for GroupMonth, otherwise the grouping column's value, NoneKey for
-// NULL. For GroupPayee it is the payee's display name, and GroupCategory reads the effective
-// category (the operator's setting first).
+// NULL. For GroupPayee it is the payee's display name with PayeeID holding the canonical payee id,
+// and GroupCategory reads the effective category (the operator's setting first).
 type SummaryGroup struct {
 	Key        string `json:"key"`
+	PayeeID    string `json:"payee_id,omitempty"`
 	Currency   string `json:"currency"`
 	TotalMinor int64  `json:"total_minor"`
 	Count      int64  `json:"count"`
@@ -865,7 +866,7 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		return nil, false, err
 	}
 	rows, truncated, err := read(ctx, r, `
-		SELECT key, currency,
+		SELECT key, payee_id, currency,
 		       sum(CASE WHEN $2::text = 'out' THEN -amount_minor ELSE amount_minor END)::bigint AS total_minor,
 		       count(*)::bigint AS n
 		FROM (
@@ -877,7 +878,8 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		           WHEN 'counterparty' THEN coalesce(c.counterparty, '(none)')
 		           WHEN 'account' THEN c.account_slug
 		           WHEN 'payee' THEN c.payee_name
-		         END AS key
+		         END AS key,
+		         CASE WHEN $1::text = 'payee' THEN c.payee_id ELSE '' END AS payee_id
 		  FROM agent.cash_flows c
 		  WHERE (c.status = 'settled' OR $7::boolean)
 		    AND (
@@ -891,12 +893,12 @@ func (r *Reader) SpendingSummary(ctx context.Context, p SummaryParams) ([]Summar
 		    AND ($5::text[] IS NULL OR c.account_slug = ANY($5))
 		    AND (c.flow_class = ANY($6::text[]) OR ($8::boolean AND c.flow_class = 'internal' AND c.flow_reason = 'pot'))
 		) s
-		GROUP BY key, currency
-		ORDER BY CASE WHEN $1::text = 'month' THEN key END, total_minor DESC, key, currency`,
+		GROUP BY payee_id, key, currency
+		ORDER BY CASE WHEN $1::text = 'month' THEN key END, total_minor DESC, key, payee_id, currency`,
 		[]any{p.GroupBy, direction, from, to, accounts, classes, p.IncludePending, potTransfers}, limits, nil, nil,
 		func(rows pgx.Rows, _ *pgtype.Map) (SummaryGroup, error) {
 			var g SummaryGroup
-			return g, rows.Scan(&g.Key, &g.Currency, &g.TotalMinor, &g.Count)
+			return g, rows.Scan(&g.Key, &g.PayeeID, &g.Currency, &g.TotalMinor, &g.Count)
 		})
 	if err != nil {
 		return nil, false, fmt.Errorf("store: spending summary: %w", err)
@@ -1255,7 +1257,7 @@ var pensionSummarySQL = `
 	  FROM agent.investment_returns r
 	  JOIN target t ON t.slug = r.account_slug
 	  WHERE ($4::date IS NULL OR r.closing_date IS NULL OR r.closing_date >= $4)
-	    AND ($5::date IS NULL OR r.opening_date IS NULL OR r.opening_date < $5)
+	    AND ($5::date IS NULL OR r.opening_date < $5 OR (r.opening_date IS NULL AND (r.closing_date IS NULL OR r.closing_date <= $5)))
 	),
 	charges AS (
 	  SELECT s.account_slug, s.period_start, s.period_end, s.charges_minor, s.currency,
@@ -1605,7 +1607,7 @@ type UpcomingPayment struct {
 	Date        string  `json:"date"`
 	PayeeID     *string `json:"payee_id"`
 	PayeeName   string  `json:"payee_name"`
-	AmountMinor int64   `json:"amount_minor"`
+	AmountMinor *int64  `json:"amount_minor"`
 	Currency    string  `json:"currency"`
 	Source      string  `json:"source"`
 	SeriesKey   *string `json:"series_key"`
@@ -2194,7 +2196,7 @@ const profileSQL = `
 	         c.flow_class, c.flow_reason, c.employer, c.category, c.category_name
 	  FROM agent.cash_flows c
 	),
-	span AS (SELECT min(txn_date) AS first_date, max(txn_date) AS last_date FROM cf),
+	span AS (SELECT min(txn_date) AS first_date, max(txn_date) AS last_date FROM cf WHERE status = 'settled'),
 	acc AS (
 	  SELECT a.slug, a.source, s.scope, s.scope_source,
 	         row_number() OVER (ORDER BY a.slug) AS rn, count(*) OVER () AS n

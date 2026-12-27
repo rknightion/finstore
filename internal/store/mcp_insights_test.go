@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -65,6 +66,9 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	g := func(key, cur string, total, n int64) store.SummaryGroup {
 		return store.SummaryGroup{Key: key, Currency: cur, TotalMinor: total, Count: n}
 	}
+	gp := func(key, payeeID, cur string, total, n int64) store.SummaryGroup {
+		return store.SummaryGroup{Key: key, PayeeID: payeeID, Currency: cur, TotalMinor: total, Count: n}
+	}
 	check := func(name string, p store.SummaryParams, want ...store.SummaryGroup) {
 		t.Helper()
 		got, truncated, err := r.SpendingSummary(ctx, p)
@@ -84,16 +88,18 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	// Money out defaults to class spending: the debt repayment, the investment, the pot move and the
 	// transfer between held accounts are not spending, and pending rows are not counted.
 	check("payee, out", p(func(*store.SummaryParams) {}),
-		g("ABROAD", "EUR", 1500, 1), g("SHOP CO", "GBP", 1500, 2), g("Coffee Co", "GBP", 450, 1), g("CAFE CO", "GBP", 250, 1))
+		gp("ABROAD", "n:abroad", "EUR", 1500, 1), gp("SHOP CO", "n:shop co", "GBP", 1500, 2),
+		gp("Coffee Co", "mg:g_coffee", "GBP", 450, 1), gp("CAFE CO", "n:cafe co", "GBP", 250, 1))
 	check("pending rows on request", p(func(s *store.SummaryParams) { s.IncludePending = true }),
-		g("ABROAD", "EUR", 1500, 1), g("SHOP CO", "GBP", 1500, 2), g("PENDING SHOP", "GBP", 700, 1),
-		g("Coffee Co", "GBP", 450, 1), g("CAFE CO", "GBP", 250, 1))
+		gp("ABROAD", "n:abroad", "EUR", 1500, 1), gp("SHOP CO", "n:shop co", "GBP", 1500, 2),
+		gp("PENDING SHOP", "n:pending shop", "GBP", 700, 1),
+		gp("Coffee Co", "mg:g_coffee", "GBP", 450, 1), gp("CAFE CO", "n:cafe co", "GBP", 250, 1))
 	// Money in defaults to income and refund.
 	check("payee, in", p(func(s *store.SummaryParams) { s.Direction = store.DirectionIn }),
-		g("EMPLOYER CO", "GBP", 100000, 1), g("SHOP CO", "GBP", 300, 1))
+		gp("EMPLOYER CO", "n:employer co", "GBP", 100000, 1), gp("SHOP CO", "n:shop co", "GBP", 300, 1))
 	// An explicit list replaces the default.
 	check("flow_classes debt_repayment", p(func(s *store.SummaryParams) { s.FlowClasses = []string{"debt_repayment"} }),
-		g("DEBT CO", "GBP", 900, 1))
+		gp("DEBT CO", "n:debt co", "GBP", 900, 1))
 	check("flow_classes investment and debt", p(func(s *store.SummaryParams) {
 		s.FlowClasses = []string{"investment", "debt_repayment"}
 		s.GroupBy = store.GroupAccount
@@ -170,7 +176,7 @@ type estate struct {
 }
 
 func (e *estate) track(x itx) {
-	if x.status == "declined" {
+	if x.status != "" && x.status != "settled" {
 		return
 	}
 	d := d(x.date)
@@ -689,7 +695,7 @@ func TestCashFlowTool(t *testing.T) {
 	for _, u := range up {
 		switch u.PayeeName {
 		case "Gym Co":
-			sawGym = sawGym || u.Date == e.at(20) && u.AmountMinor == 3000 && u.Source == "inferred" && u.SeriesKey != nil
+			sawGym = sawGym || u.Date == e.at(20) && u.AmountMinor != nil && *u.AmountMinor == 3000 && u.Source == "inferred" && u.SeriesKey != nil
 		case "Overdue Co":
 			sawOverdue = sawOverdue || u.Date == e.at(-8)
 		case "Ignored Co", "Lapsed Co":
@@ -1000,5 +1006,89 @@ func TestCashFlowCurrentMonthAndMultiAccountScopes(t *testing.T) {
 		if !hasPayee(got.Upcoming, "MADE UP PAYEE") {
 			t.Errorf("%s upcoming dropped row with no known account: %+v", sc, got.Upcoming)
 		}
+	}
+}
+
+func TestFinanceProfileSpanExcludesPending(t *testing.T) {
+	t.Run("pending outside settled range", func(t *testing.T) {
+		f := newInsightFixture(t)
+		f.tx(itx{acct: "cur", key: "s1", date: "2026-05-01", amt: -1000, desc: "Settled A"})
+		f.tx(itx{acct: "cur", key: "s2", date: "2026-05-10", amt: -2000, desc: "Settled B"})
+		f.tx(itx{acct: "cur", key: "p_early", date: "2020-01-01", amt: -500, status: "pending", desc: "Pending Early"})
+		f.tx(itx{acct: "cur", key: "p_late", date: "2099-01-01", amt: -500, status: "pending", desc: "Pending Late"})
+
+		p, truncated, err := f.reader().FinanceProfile(t.Context(), store.FinanceProfileParams{})
+		if err != nil || truncated {
+			t.Fatalf("FinanceProfile: %v (truncated %v)", err, truncated)
+		}
+		if p.Span.FirstDate == nil || *p.Span.FirstDate != "2026-05-01" || p.Span.LastDate == nil || *p.Span.LastDate != "2026-05-10" {
+			t.Errorf("span = %+v, want 2026-05-01 to 2026-05-10 (settled only)", p.Span)
+		}
+	})
+
+	t.Run("pending only", func(t *testing.T) {
+		f := newInsightFixture(t)
+		f.tx(itx{acct: "cur", key: "p_only", date: "2026-05-01", amt: -500, status: "pending", desc: "Pending Only"})
+
+		p, truncated, err := f.reader().FinanceProfile(t.Context(), store.FinanceProfileParams{})
+		if err != nil || truncated {
+			t.Fatalf("FinanceProfile: %v (truncated %v)", err, truncated)
+		}
+		if p.Span.FirstDate != nil || p.Span.LastDate != nil {
+			t.Errorf("span = %+v, want nil first/last date on pending-only ledger", p.Span)
+		}
+	})
+}
+
+func TestSpendingSummaryDistinctPayeesSameName(t *testing.T) {
+	f := newInsightFixture(t)
+	f.setting("mg:grp_sa", "Synth Store", "", "", "", nil, 100)
+	f.setting("mg:grp_sb", "Synth Store", "", "", "", nil, 101)
+	f.setting("mg:grp_sc", "Synth Store", "", "", "", nil, 102)
+	f.tx(itx{acct: "cur", key: "sa", date: "2026-05-01", amt: -1500, desc: "ALPHA CO", detail: merchantDetail("grp_sa", "Alpha Co")})
+	f.tx(itx{acct: "cur", key: "sb", date: "2026-05-02", amt: -3500, desc: "BETA CO", detail: merchantDetail("grp_sb", "Beta Co")})
+	f.tx(itx{acct: "cur", key: "sc", date: "2026-05-03", amt: -3500, desc: "GAMMA CO", detail: merchantDetail("grp_sc", "Gamma Co")})
+
+	r := f.reader()
+	ctx := t.Context()
+
+	got, truncated, err := r.SpendingSummary(ctx, store.SummaryParams{GroupBy: store.GroupPayee})
+	if err != nil || truncated {
+		t.Fatalf("SpendingSummary(payee): %v (truncated %v)", err, truncated)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Key        string `json:"key"`
+		PayeeID    string `json:"payee_id"`
+		Currency   string `json:"currency"`
+		TotalMinor int64  `json:"total_minor"`
+		Count      int64  `json:"count"`
+	}
+	var decoded []row
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	want := []row{
+		{Key: "Synth Store", PayeeID: "mg:grp_sb", Currency: "GBP", TotalMinor: 3500, Count: 1},
+		{Key: "Synth Store", PayeeID: "mg:grp_sc", Currency: "GBP", TotalMinor: 3500, Count: 1},
+		{Key: "Synth Store", PayeeID: "mg:grp_sa", Currency: "GBP", TotalMinor: 1500, Count: 1},
+	}
+	if !slices.Equal(decoded, want) {
+		t.Errorf("payee summary = %+v, want %+v", decoded, want)
+	}
+
+	acct, truncated, err := r.SpendingSummary(ctx, store.SummaryParams{GroupBy: store.GroupAccount})
+	if err != nil || truncated {
+		t.Fatalf("SpendingSummary(account): %v (truncated %v)", err, truncated)
+	}
+	acctRaw, err := json.Marshal(acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(acctRaw), "payee_id") {
+		t.Errorf("non-payee grouping unexpectedly emitted payee_id: %s", acctRaw)
 	}
 }

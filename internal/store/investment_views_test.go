@@ -689,3 +689,65 @@ func TestPensionSummaryForeignCurrencyEventsUseAccountCurrency(t *testing.T) {
 		t.Errorf("tax year = %+v, want ft-sipp 2030-31 GBP paid_in=50000 income=7800", g)
 	}
 }
+
+// Date-scoped pension_summary queries must exclude unstatemented accounts whose latest valuation
+// falls outside the requested tax-year bounds from both returns and missing, while keeping
+// accounts that have neither statements nor valuations.
+func TestPensionSummaryOutOfRangeNoStatement(t *testing.T) {
+	e := newViewEnv(t)
+	ctx := context.Background()
+	e.platform("fid", ledger.ProviderFidelity)
+
+	const (
+		kBefore  = "SIPP00001001"
+		kStart   = "SIPP00001002"
+		kEnd     = "SIPP00001003"
+		kFuture  = "SIPP00001004"
+		kUndated = "SIPP00001005"
+	)
+	accounts := viewAccounts(ledger.ProductSIPP, kBefore, kStart, kEnd, kFuture, kUndated)
+	captured := e.clock
+	e.invest("fid", viewFidelityFormat, ledger.InvestmentResult{
+		Kind:       ledger.InvestmentKindHoldings,
+		CapturedAt: &captured,
+		Accounts:   accounts,
+		RowCount:   4,
+		Valuations: []ledger.ValuationRec{
+			{AccountKey: kBefore, AsOf: viewDay("2023-04-05"), TotalMinor: 10000},
+			{AccountKey: kStart, AsOf: viewDay("2023-04-06"), TotalMinor: 20000},
+			{AccountKey: kEnd, AsOf: viewDay("2024-04-05"), TotalMinor: 30000},
+			{AccountKey: kFuture, AsOf: viewDay("2026-06-01"), TotalMinor: 40000},
+		},
+	})
+
+	scoped, truncated, err := e.reader.PensionSummary(ctx, store.PensionSummaryParams{
+		Accounts:    []string{"fid"},
+		FromTaxYear: "2023-24",
+		ToTaxYear:   "2023-24",
+	})
+	if err != nil || truncated {
+		t.Fatalf("PensionSummary(2023-24): %v truncated %v", err, truncated)
+	}
+	var retSlugs, missSlugs []string
+	for _, r := range scoped.Returns {
+		retSlugs = append(retSlugs, r.AccountSlug)
+	}
+	for _, m := range scoped.Missing {
+		missSlugs = append(missSlugs, m.AccountSlug)
+	}
+	wantScoped := []string{"fid-sipp-1002", "fid-sipp-1003", "fid-sipp-1005"}
+	if strings.Join(retSlugs, ",") != strings.Join(wantScoped, ",") {
+		t.Errorf("2023-24 returns slugs = %v, want %v (before and future valuations excluded)", retSlugs, wantScoped)
+	}
+	if strings.Join(missSlugs, ",") != strings.Join(wantScoped, ",") {
+		t.Errorf("2023-24 missing slugs = %v, want %v (before and future valuations excluded)", missSlugs, wantScoped)
+	}
+
+	unbounded, truncated, err := e.reader.PensionSummary(ctx, store.PensionSummaryParams{Accounts: []string{"fid"}})
+	if err != nil || truncated {
+		t.Fatalf("PensionSummary(unbounded): %v truncated %v", err, truncated)
+	}
+	if len(unbounded.Returns) != 5 || len(unbounded.Missing) != 5 {
+		t.Errorf("unbounded returns=%d missing=%d, want 5 each", len(unbounded.Returns), len(unbounded.Missing))
+	}
+}

@@ -2,10 +2,13 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/rknightion/finstore/internal/store"
 )
@@ -76,7 +79,10 @@ func TestCashFlowStandingOrderWindow(t *testing.T) {
 			}
 			var amounts []int64
 			for _, p := range cf.Upcoming {
-				amounts = append(amounts, p.AmountMinor)
+				if p.AmountMinor == nil {
+					t.Fatalf("unexpected nil amount_minor on %+v", p)
+				}
+				amounts = append(amounts, *p.AmountMinor)
 			}
 			if !slices.Equal(amounts, tc.wantAmounts) {
 				t.Errorf("upcoming amounts = %v, want %v", amounts, tc.wantAmounts)
@@ -117,5 +123,125 @@ func TestRecurringAmountKindWindowIsInclusive(t *testing.T) {
 	x := one(t, r.recurring(), "Annual Co")
 	if x.cadence != "yearly" || x.kind != "variable" {
 		t.Errorf("Annual Co = cadence %s kind %s, want yearly variable (the price changed on the boundary day)", x.cadence, x.kind)
+	}
+}
+
+// Ended-account standing orders are left out of agent.upcoming_payments (and do not suppress live
+// multi-account series projections), while standing orders with a null next_amount_minor stay listed
+// with a null amount rather than zero.
+func TestUpcomingStandingOrderEndedAndNullAmount(t *testing.T) {
+	r := newRecFix(t)
+	ctx := t.Context()
+
+	retired := testAccount("retired", "current", "api")
+	retired.Source, retired.SourceKey = "truelayer", "tl_retired"
+	retired.BankRef = new("309999 77777777")
+	retired.EndedOn = new(r.date(-1))
+	if err := r.core.UpsertAccount(ctx, retired); err != nil {
+		t.Fatal(err)
+	}
+	r.acct["retired"] = retired
+
+	// A multi-account standing_order series whose earlier charges were on the ended account and whose
+	// latest charge is on the active account must still project because the ended-account order is hidden.
+	for i, off := range steps(4, 30, -10) {
+		acct := "retired"
+		if i == 3 {
+			acct = "sav"
+		}
+		r.tx(itx{acct: acct, key: "Retired Series/" + string(rune('a'+i)), date: r.at(off), amt: -2200,
+			desc: "Retired Series", detail: md("series_id", "so_retired")})
+	}
+
+	addOrder := func(key string, acct *store.Account, payee string, nextOff int, nextAmt *int64) {
+		t.Helper()
+		s := store.StandingOrder{
+			ID: uuid.NewSHA1(testNS, []byte("so/"+key)), BankRef: "309999 " + key, Source: "truelayer:ob-test",
+			MandateKey: key, Payee: new(payee), Reference: new("MADE UP REF"), Frequency: new("MONTHLY"),
+			Status: new("ACTIVE"), FirstDate: new(r.date(-100)), FirstAmountMinor: new(int64(-1000)),
+			NextDate: new(r.date(nextOff)), NextAmountMinor: nextAmt, Currency: new("GBP"),
+		}
+		if acct != nil {
+			s.AccountID = &acct.ID
+		}
+		if _, err := r.core.ApplyStandingOrder(ctx, s, []byte(`{"payee":"`+payee+`"}`), []byte(key), time.Now().UTC(), 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cur := r.acct["cur"]
+	addOrder("ended", &retired, "Ghost Landlord", 5, new(int64(-120000)))
+	addOrder("nullamt", &cur, "Variable Club", 7, nil)
+	addOrder("unlinked", nil, "Unresolved Order", 9, new(int64(-3300)))
+
+	type viewRow struct {
+		name   string
+		amt    *int64
+		source string
+		slug   *string
+	}
+	rows, err := r.q.Query(ctx, `SELECT payee_name, amount_minor, source, account_slug FROM agent.upcoming_payments ORDER BY date, payee_name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	byName := map[string][]viewRow{}
+	for rows.Next() {
+		var row viewRow
+		if err := rows.Scan(&row.name, &row.amt, &row.source, &row.slug); err != nil {
+			t.Fatal(err)
+		}
+		byName[row.name] = append(byName[row.name], row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got := byName["Ghost Landlord"]; len(got) != 0 {
+		t.Errorf("agent.upcoming_payments leaked ended-account standing order: %+v", got)
+	}
+	if got := byName["Retired Series"]; len(got) == 0 {
+		t.Errorf("ended-account standing order suppressed live multi-account series projection")
+	}
+	if got := byName["Variable Club"]; len(got) != 1 || got[0].amt != nil || got[0].source != "standing_order" {
+		t.Errorf("Variable Club in view = %+v, want 1 standing_order row with nil amount", got)
+	}
+	if got := byName["Unresolved Order"]; len(got) != 1 || got[0].amt == nil || *got[0].amt != 3300 || got[0].slug != nil {
+		t.Errorf("Unresolved Order in view = %+v, want 1 row with 3300 and nil account_slug", got)
+	}
+
+	cf, truncated, err := r.reader().CashFlow(ctx, store.CashFlowParams{})
+	if err != nil || truncated {
+		t.Fatalf("CashFlow: %v, truncated = %t", err, truncated)
+	}
+	raw, err := json.Marshal(cf.Upcoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []struct {
+		PayeeName   string  `json:"payee_name"`
+		AmountMinor *int64  `json:"amount_minor"`
+		Source      string  `json:"source"`
+		AccountSlug *string `json:"account_slug"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, u := range decoded {
+		seen[u.PayeeName]++
+		if u.PayeeName == "Variable Club" && u.AmountMinor != nil {
+			t.Errorf("CashFlow Variable Club amount_minor = %d, want null", *u.AmountMinor)
+		}
+		if u.PayeeName == "Unresolved Order" && (u.AmountMinor == nil || *u.AmountMinor != 3300 || u.AccountSlug != nil) {
+			t.Errorf("CashFlow Unresolved Order = %+v, want 3300 and nil account_slug", u)
+		}
+	}
+	if seen["Ghost Landlord"] != 0 {
+		t.Errorf("CashFlow leaked ended-account standing order Ghost Landlord")
+	}
+	if seen["Retired Series"] == 0 {
+		t.Errorf("CashFlow suppressed live multi-account series Retired Series")
+	}
+	if seen["Variable Club"] != 1 {
+		t.Errorf("CashFlow Variable Club count = %d, want 1", seen["Variable Club"])
 	}
 }

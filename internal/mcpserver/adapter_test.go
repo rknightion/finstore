@@ -141,8 +141,11 @@ func TestAdapterMapsTheInsightTools(t *testing.T) {
 					NetMinor: 14, SavingsRate: &rate}},
 				Categories: []store.CategoryMonth{{Month: "2030-03", Scope: "joint", Currency: "GBP", Category: str("k"), CategoryName: str("K"),
 					SpendingMinor: 4, TxnCount: 2}},
-				Upcoming: []store.UpcomingPayment{{Date: "2030-04-01", PayeeID: str("n:x"), PayeeName: "X", AmountMinor: 7, Currency: "GBP",
-					Source: "inferred", SeriesKey: str("inf:1"), AccountSlug: str("a")}},
+				Upcoming: []store.UpcomingPayment{
+					{Date: "2030-04-01", PayeeID: str("n:x"), PayeeName: "X", AmountMinor: new(int64(7)), Currency: "GBP",
+						Source: "inferred", SeriesKey: str("inf:1"), AccountSlug: str("a")},
+					{Date: "2030-04-02", PayeeName: "Y", AmountMinor: nil, Currency: "GBP", Source: "standing_order"},
+				},
 			}, true, nil
 		},
 		profile: func(store.FinanceProfileParams) (store.FinanceProfile, bool, error) {
@@ -202,7 +205,7 @@ func TestAdapterMapsTheInsightTools(t *testing.T) {
 		!g.IncludePending || g.Limit != 8 {
 		t.Errorf("store cash flow params = %+v", g)
 	}
-	if !cf.Truncated || len(cf.Months) != 1 || len(cf.Categories) != 1 || len(cf.Upcoming) != 1 {
+	if !cf.Truncated || len(cf.Months) != 1 || len(cf.Categories) != 1 || len(cf.Upcoming) != 2 {
 		t.Fatalf("cash flow = %+v", cf)
 	}
 	if m := cf.Months[0]; m.Month != "2030-03" || m.SalaryMinor != 2 || m.InternalInMinor != 13 || m.NetMinor != 14 || *m.SavingsRate != 0.25 ||
@@ -212,8 +215,11 @@ func TestAdapterMapsTheInsightTools(t *testing.T) {
 	if c := cf.Categories[0]; *c.Category != "k" || *c.CategoryName != "K" || c.TxnCount != 2 {
 		t.Errorf("category = %+v", c)
 	}
-	if u := cf.Upcoming[0]; u.Date != "2030-04-01" || *u.PayeeID != "n:x" || u.AmountMinor != 7 || u.Source != "inferred" || *u.SeriesKey != "inf:1" || *u.AccountSlug != "a" {
-		t.Errorf("upcoming = %+v", u)
+	if u := cf.Upcoming[0]; u.Date != "2030-04-01" || *u.PayeeID != "n:x" || u.AmountMinor == nil || *u.AmountMinor != 7 || u.Source != "inferred" || *u.SeriesKey != "inf:1" || *u.AccountSlug != "a" {
+		t.Errorf("upcoming[0] = %+v", u)
+	}
+	if u := cf.Upcoming[1]; u.Date != "2030-04-02" || u.PayeeName != "Y" || u.AmountMinor != nil || u.Source != "standing_order" {
+		t.Errorf("upcoming[1] = %+v", u)
 	}
 
 	var fp FinanceProfileOutput
@@ -411,7 +417,7 @@ func TestAdapterMapsTheStoresTypes(t *testing.T) {
 				PotSlug: str("p"), Detail: map[string]any{"x": 1}}}, true, nil
 		},
 		summary: func(store.SummaryParams) ([]store.SummaryGroup, bool, error) {
-			return []store.SummaryGroup{{Key: "k", Currency: "GBP", TotalMinor: 9, Count: 2}}, true, nil
+			return []store.SummaryGroup{{Key: "k", PayeeID: "n:k", Currency: "GBP", TotalMinor: 9, Count: 2}}, true, nil
 		},
 		describe: func(string) ([]store.Relation, error) {
 			return []store.Relation{
@@ -464,7 +470,7 @@ func TestAdapterMapsTheStoresTypes(t *testing.T) {
 
 	var su SummaryOutput
 	decode(t, r.call(semconv.MCPToolSpendingSummary, map[string]any{"from": "2030-01-02", "to": "2030-03-04", "group_by": "account", "accounts": []string{"a"}, "direction": "in", "exclude_pot_transfers": false, "limit": 9}), &su)
-	if su.Groups[0] != (SummaryGroup{Key: "k", Currency: "GBP", TotalMinor: 9, Count: 2}) || !su.Truncated {
+	if su.Groups[0] != (SummaryGroup{Key: "k", PayeeID: "n:k", Currency: "GBP", TotalMinor: 9, Count: 2}) || !su.Truncated {
 		t.Errorf("summary = %+v", su)
 	}
 	if g := f.gotSummary; g.From != "2030-01-02" || g.To != "2030-03-04" || g.GroupBy != "account" || g.Direction != "in" || g.Limit != 9 ||
