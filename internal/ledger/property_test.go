@@ -117,7 +117,7 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 		}
 
 		days := groupDays(rows)
-		failing, newest, closing := checkDays(days)
+		failing, newest, closings := checkDays(days)
 		if len(failing) != 0 {
 			rt.Fatalf("consistent ledger had failing days %v", failing)
 		}
@@ -125,12 +125,13 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 			rt.Fatalf("newest = %v, want %v", newest, curDay)
 		}
 		wantClosing := opening + totalSum
-		if closing == nil || *closing != wantClosing {
-			rt.Fatalf("closing = %v, want %d (opening %d + sum %d)", closing, wantClosing, opening, totalSum)
+		if !slices.Contains(closings, wantClosing) {
+			rt.Fatalf("closings = %v, want %d (opening %d + sum %d)", closings, wantClosing, opening, totalSum)
 		}
 
 		// Corrupting every running balance on a day after day 0 by a non-zero delta must be
-		// detected as a failing day because the day no longer reconciles with the prior close.
+		// detected as a failing day because the day no longer reconciles with any reachable prior
+		// closing balance.
 		if numDays >= 2 {
 			targetDay := rapid.IntRange(1, numDays-1).Draw(rt, "corruptDay")
 			corruptDelta := rapid.Int64Range(1, 50_000).Draw(rt, "corruptDelta")
@@ -141,12 +142,8 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 			start := dayOffsets[targetDay]
 			end := start + dayRowCounts[targetDay]
 			// Shift all balances on targetDay by corruptDelta, and skip the degenerate case where
-			// another row on the same day happened to land on the exact expected close after shifting.
-			prevClose := opening
-			for i := range targetDay {
-				prevClose += days[i].sum
-			}
-			wantDayClose := prevClose + days[targetDay].sum
+			// another row on the same day happened to land on a reachable close after shifting.
+			_, _, priorClosings := checkDays(days[:targetDay])
 			collision := false
 			for i := start; i < end; i++ {
 				origAfter, ok := runningBalance(corrupted[i].Content)
@@ -154,8 +151,13 @@ func TestPropertyRunningBalanceConservation(t *testing.T) {
 					rt.Fatalf("missing running balance in generated row")
 				}
 				shifted := origAfter + corruptDelta
-				if shifted == wantDayClose {
-					collision = true
+				for _, pc := range priorClosings {
+					if shifted == pc+days[targetDay].sum {
+						collision = true
+						break
+					}
+				}
+				if collision {
 					break
 				}
 				corrupted[i].Content = dayRowJSON(shifted, false)
@@ -184,12 +186,31 @@ func TestCheckDaysAmbiguousOpening(t *testing.T) {
 		{TxnDate: day(2), AmountMinor: 10000, Content: dayRowJSON(115000, true)},
 		{TxnDate: day(3), AmountMinor: -5000, Content: dayRowJSON(110000, true)},
 	}
-	failing, newest, _ := checkDays(groupDays(rows))
+	failing, newest, closings := checkDays(groupDays(rows))
 	if len(failing) != 0 {
 		t.Fatalf("failing = %v, want none", failing)
 	}
 	if newest == nil || !newest.Equal(day(3)) {
 		t.Fatalf("newest = %v, want %v", newest, day(3))
+	}
+	if !slices.Equal(closings, []int64{110000}) {
+		t.Fatalf("closings = %v, want [110000]", closings)
+	}
+}
+
+func TestPickClosingDiff(t *testing.T) {
+	accepted := int64(500)
+	if got := pickClosingDiff([]int64{1000, 1100}, 1100, &accepted); got != 0 {
+		t.Fatalf("exact match over accepted: got %d, want 0", got)
+	}
+	if got := pickClosingDiff([]int64{1000, 1100}, 1500, &accepted); got != 500 {
+		t.Fatalf("accepted match over closer diff: got %d, want 500", got)
+	}
+	if got := pickClosingDiff([]int64{1000, 1100}, 1150, nil); got != 50 {
+		t.Fatalf("closest diff: got %d, want 50", got)
+	}
+	if got := pickClosingDiff([]int64{1000, 1100}, 1050, nil); got != 50 {
+		t.Fatalf("tie-break deterministic: got %d, want 50", got)
 	}
 }
 
