@@ -79,7 +79,10 @@ func TestCashFlowStandingOrderWindow(t *testing.T) {
 			}
 			var amounts []int64
 			for _, p := range cf.Upcoming {
-				amounts = append(amounts, p.AmountMinor)
+				if p.AmountMinor == nil {
+					t.Fatalf("unexpected nil amount_minor on %+v", p)
+				}
+				amounts = append(amounts, *p.AmountMinor)
 			}
 			if !slices.Equal(amounts, tc.wantAmounts) {
 				t.Errorf("upcoming amounts = %v, want %v", amounts, tc.wantAmounts)

@@ -560,8 +560,9 @@ transaction U when:
     and their dates are at most the pairing window apart (Detection parameters);
 *   U identifies T's account: U's counterparty matches T's account by `bank_ref` or `source_key`;
     or one of them is a positive row on a `credit_card` account and the other is a negative row on
-    a non-card account whose payee has no `class` setting and which has no held-account
-    counterparty (a transfer between held accounts is not a card payment);
+    a non-card account whose payee has no `class` setting, with neither having a held-account
+    counterparty (a transfer between held accounts or a named card repayment is not paired with an
+    unrelated debit);
 *   exactly one U satisfies this for T, and T is the only such transaction for U, counting
     candidate pairs in both directions (a row that is T in one candidate and U in another still has
     one partner only). Otherwise neither pairs.
@@ -766,8 +767,9 @@ sign (negated for `spending` and `debt_repayment`) and nets any opposite-sign ov
 
 `agent.upcoming_payments`: one row per expected payment within the upcoming window:
 
-*   each standing order in `agent.standing_orders` with no `disappeared_at`, at `next_date` with
-    `next_amount_minor`; these are the bank's own schedule;
+*   each standing order in `agent.standing_orders` with no `disappeared_at` whose account has not
+    ended (or with a null `account_slug`), at `next_date` with `next_amount_minor` (or null when
+    `next_amount_minor` is null); these are the bank's own schedule;
 *   each `active`, `due` or `overdue` series at its `next_expected_date` with its
     `typical_amount_minor`, then at each later date its cadence gives within the window, except:
     *   series with evidence `standing_order` where a live standing order row is on one of the series' accounts, which those rows cover (without one, for example with no Open Banking connection, the series is projected like any other);
@@ -778,7 +780,7 @@ sign (negated for `spending` and `debt_repayment`) and nets any opposite-sign ov
     them apart, and the operator can `ignore` the series.
 
 A standing order with no `account_slug` (one the bank did not tie to a held account) is listed with
-a null `account_slug`. Columns: `date`, `payee_id` (null for a standing order row), `payee_name`,
+a null `account_slug`, and one with no `next_amount_minor` is listed with a null `amount_minor`. Columns: `date`, `payee_id` (null for a standing order row), `payee_name`,
 `amount_minor`, `currency`, `source` (`standing_order` or the series' evidence), `series_key`,
 `account_slug`.
 

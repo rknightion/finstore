@@ -66,6 +66,9 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	g := func(key, cur string, total, n int64) store.SummaryGroup {
 		return store.SummaryGroup{Key: key, Currency: cur, TotalMinor: total, Count: n}
 	}
+	gp := func(key, payeeID, cur string, total, n int64) store.SummaryGroup {
+		return store.SummaryGroup{Key: key, PayeeID: payeeID, Currency: cur, TotalMinor: total, Count: n}
+	}
 	check := func(name string, p store.SummaryParams, want ...store.SummaryGroup) {
 		t.Helper()
 		got, truncated, err := r.SpendingSummary(ctx, p)
@@ -85,16 +88,18 @@ func TestSpendingSummaryReadsFlowClasses(t *testing.T) {
 	// Money out defaults to class spending: the debt repayment, the investment, the pot move and the
 	// transfer between held accounts are not spending, and pending rows are not counted.
 	check("payee, out", p(func(*store.SummaryParams) {}),
-		g("ABROAD", "EUR", 1500, 1), g("SHOP CO", "GBP", 1500, 2), g("Coffee Co", "GBP", 450, 1), g("CAFE CO", "GBP", 250, 1))
+		gp("ABROAD", "n:abroad", "EUR", 1500, 1), gp("SHOP CO", "n:shop co", "GBP", 1500, 2),
+		gp("Coffee Co", "mg:g_coffee", "GBP", 450, 1), gp("CAFE CO", "n:cafe co", "GBP", 250, 1))
 	check("pending rows on request", p(func(s *store.SummaryParams) { s.IncludePending = true }),
-		g("ABROAD", "EUR", 1500, 1), g("SHOP CO", "GBP", 1500, 2), g("PENDING SHOP", "GBP", 700, 1),
-		g("Coffee Co", "GBP", 450, 1), g("CAFE CO", "GBP", 250, 1))
+		gp("ABROAD", "n:abroad", "EUR", 1500, 1), gp("SHOP CO", "n:shop co", "GBP", 1500, 2),
+		gp("PENDING SHOP", "n:pending shop", "GBP", 700, 1),
+		gp("Coffee Co", "mg:g_coffee", "GBP", 450, 1), gp("CAFE CO", "n:cafe co", "GBP", 250, 1))
 	// Money in defaults to income and refund.
 	check("payee, in", p(func(s *store.SummaryParams) { s.Direction = store.DirectionIn }),
-		g("EMPLOYER CO", "GBP", 100000, 1), g("SHOP CO", "GBP", 300, 1))
+		gp("EMPLOYER CO", "n:employer co", "GBP", 100000, 1), gp("SHOP CO", "n:shop co", "GBP", 300, 1))
 	// An explicit list replaces the default.
 	check("flow_classes debt_repayment", p(func(s *store.SummaryParams) { s.FlowClasses = []string{"debt_repayment"} }),
-		g("DEBT CO", "GBP", 900, 1))
+		gp("DEBT CO", "n:debt co", "GBP", 900, 1))
 	check("flow_classes investment and debt", p(func(s *store.SummaryParams) {
 		s.FlowClasses = []string{"investment", "debt_repayment"}
 		s.GroupBy = store.GroupAccount
@@ -690,7 +695,7 @@ func TestCashFlowTool(t *testing.T) {
 	for _, u := range up {
 		switch u.PayeeName {
 		case "Gym Co":
-			sawGym = sawGym || u.Date == e.at(20) && u.AmountMinor == 3000 && u.Source == "inferred" && u.SeriesKey != nil
+			sawGym = sawGym || u.Date == e.at(20) && u.AmountMinor != nil && *u.AmountMinor == 3000 && u.Source == "inferred" && u.SeriesKey != nil
 		case "Overdue Co":
 			sawOverdue = sawOverdue || u.Date == e.at(-8)
 		case "Ignored Co", "Lapsed Co":

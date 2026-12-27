@@ -226,7 +226,7 @@ var (
 	sampleCashFlow = CashFlowData{
 		Months:     []MonthFlow{{Month: "2030-03", Scope: "personal", Currency: "GBP", IncomeMinor: 100, SpendingMinor: 50}},
 		Categories: []CategoryMonth{{Month: "2030-03", Scope: "personal", Currency: "GBP", SpendingMinor: 50, TxnCount: 1}},
-		Upcoming:   []UpcomingPayment{{Date: "2030-04-01", PayeeName: "Gym Co", AmountMinor: 3000, Currency: "GBP", Source: "inferred"}},
+		Upcoming:   []UpcomingPayment{{Date: "2030-04-01", PayeeName: "Gym Co", AmountMinor: new(int64(3000)), Currency: "GBP", Source: "inferred"}},
 	}
 	sampleProfile = FinanceProfileData{
 		Span:      ProfileSpan{FirstDate: new("2030-01-01"), LastDate: new("2030-05-01")},
