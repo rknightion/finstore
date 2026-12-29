@@ -190,6 +190,47 @@ func TestEndedAccountsLaterRowsAreHiddenAndALaterEntryReplacesTheDate(t *testing
 	}
 }
 
+func TestStatementCoverageRespectsAccountEnd(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const slug = "halifax-joint"
+	e.addFileAccount(slug)
+	e.importFile(slug, "halifax-pdf", halifaxPDF(time.January, 40000, halifaxRows(time.January), "11-22-33", "12345678"))
+	e.catchUp()
+	accID := e.account(slug).ID
+	check := func(stage, state, through string) {
+		t.Helper()
+		row := e.coverageRow(slug)
+		if row.ReconciliationState != state || !sameDay(row.ReconciledThrough, date(through)) {
+			t.Fatalf("%s: coverage state %s, reconciled_through %v; want %s through %s",
+				stage, row.ReconciliationState, row.ReconciledThrough, state, through)
+		}
+		if r := e.recon(accID); !sameDay(r.ReconciledThrough, date(through)) {
+			t.Fatalf("%s: stored reconciled_through %v; want %s", stage, r.ReconciledThrough, through)
+		}
+	}
+	check("open", "reconciled", "2030-01-31")
+	e.end(slug, new("2030-01-15"))
+	check("ended mid-statement", "reconciled", "2030-01-15")
+	e.end(slug, new("2030-01-25"))
+	check("end moved", "reconciled", "2030-01-25")
+	e.end(slug, nil)
+	check("end cleared", "reconciled", "2030-01-31")
+	e.end(slug, new("2030-03-15"))
+	check("statement ends first", "reconciled", "2030-01-31")
+
+	// The missing February leaves a break before an end that falls within the March statement.
+	e.importFile(slug, "halifax-pdf", halifaxPDF(time.March, 99900, halifaxRows(time.March), "11-22-33", "12345678"))
+	e.catchUp()
+	check("gap before end", "mismatch", "2030-01-31")
+
+	e.end(slug, new("2029-12-31"))
+	if row := e.coverageRow(slug); row.ReconciliationState != "not_checked" || row.ReconciledThrough != nil {
+		t.Fatalf("ended before all statements: coverage state %s, reconciled_through %v; want not_checked with no date",
+			row.ReconciliationState, row.ReconciledThrough)
+	}
+}
+
 // An ended statement account takes statements after its end without a continuity gap. (That an
 // ended account is never import due is shown in internal/store, with dates in the past: these
 // statements are dated in the future.)
