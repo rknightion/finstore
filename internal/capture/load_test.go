@@ -318,9 +318,12 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		incompleteFirst bool
+		page            string
 	}{
-		{"complete_first", false},
-		{"incomplete_first", true},
+		{"complete_first", false, `{"transactions":[]}`},
+		{"incomplete_first", true, `{"transactions":[]}`},
+		{"complete_before_partial", false, `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`},
+		{"partial_before_complete", true, `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -335,7 +338,7 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}})
 			incomplete := writeDir(t, []entry{
 				meta("/balance", params, 200, at(4), `{"balance":125}`),
-				txPage(account, y24s, y24b, at(5), `{"transactions":[]}`),
+				txPage(account, y24s, y24b, at(5), tc.page),
 				meta("/balance", params, 200, at(6), `{"balance":125}`),
 			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}})
 			dirs := []string{complete, incomplete}
@@ -719,18 +722,123 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 	}
 }
 
+func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
+	for _, mode := range []string{"no pages", "held page", "extra page", "late page"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			super := testpg.Migrated(t, ledger.NormaliserRev)
+			st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			owner, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleOwner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(owner.Close)
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			entries := []entry{
+				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+				meta("/balance", params, 200, at(1), `{"balance":100}`),
+				meta("/balance", params, 200, at(4), `{"balance":100}`),
+			}
+			page := txPage(account, y24s, y24b, at(2), `{"transactions":[]}`)
+			extra := txPage(account, y24s, y24b, at(3), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`)
+			if mode == "late page" {
+				page = extra
+				extra = txPage(account, y24s, y24b, at(5), `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`)
+			}
+			ranges := []rng{{Account: account, Since: y24s, Before: y24b}}
+			load := func(es []entry) capture.Result {
+				t.Helper()
+				res, err := loadAll(t, st, proj, writeDir(t, es, ranges))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			if mode != "no pages" {
+				ranges[0].Pages++
+				if mode == "held page" {
+					load([]entry{page})
+				}
+				entries = append(entries, page)
+			}
+			load(entries)
+			id := ledger.AccountID("monzo", account)
+			rec, err := core.GetReconciliation(ctx, id)
+			if err != nil || rec.LastCheckAt != nil {
+				t.Fatalf("partial check = %v, err = %v", rec.LastCheckAt, err)
+			}
+			ranges[0].Complete = true
+			ranges[0].Pages++
+			entries = append(entries, extra)
+			if res := load(entries); res.FetchesCompleted != 1 || res.ResponsesSkipped < 3 {
+				t.Fatalf("completion: %+v", res)
+			}
+			check := func() {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, id)
+				if mode == "late page" {
+					if err != nil || rec.RunningSumMinor != 125 || rec.LastCheckAt != nil || rec.LastDiffMinor != nil {
+						t.Errorf("stale balance should remain unchecked after the sum reaches 125: sum=%d check=%v err=%v", rec.RunningSumMinor, rec.LastCheckAt, err)
+					}
+					return
+				}
+				if err != nil || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Fatalf("missing passing check at closing balance: %+v, %v", rec, err)
+				}
+			}
+			check()
+			if res := load(entries); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
+				t.Fatalf("reload: %+v", res)
+			}
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+		})
+	}
+}
+
 func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 	t.Parallel()
-	checkHeldBalanceAfterCompletion(t, false)
+	checkHeldBalanceAfterCompletion(t, noLaterCapture)
 }
 
 func TestLoadDoesNotCheckHeldBalancesAgainstLaterTransactions(t *testing.T) {
 	t.Parallel()
-	checkHeldBalanceAfterCompletion(t, true)
+	checkHeldBalanceAfterCompletion(t, separateLoad)
 }
 
-func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
+func TestLoadSeparatesLaterPartialCaptureInBatch(t *testing.T) {
+	t.Run("partial_first", func(t *testing.T) { checkHeldBalanceAfterCompletion(t, partialFirst) })
+	t.Run("partial_last", func(t *testing.T) { checkHeldBalanceAfterCompletion(t, partialLast) })
+}
+
+type laterCapture int
+
+const (
+	noLaterCapture laterCapture = iota
+	separateLoad
+	partialFirst
+	partialLast
+)
+
+func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 	t.Helper()
+	intervening := laterMode != noLaterCapture
+	sameBatch := laterMode == partialFirst || laterMode == partialLast
 	ctx := context.Background()
 	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
@@ -790,14 +898,27 @@ func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
 			t.Errorf("%s: held closing balance should remain unchecked", stage)
 		}
 	}
-	if res := load(); res.ResponsesLoaded != len(entries) || res.FetchesCompleted != 0 {
-		t.Fatalf("first load: %+v", res)
-	}
-	assertCheck("first load", false)
+	var later string
 	if intervening {
-		later := writeDir(t, []entry{
+		later = writeDir(t, []entry{
 			txPage(account, y25b, "2027-01-01T00:00:00Z", at(6), `{"transactions":[{"id":"tx_later","amount":50,"created":"2026-01-02T10:00:00Z","settled":"2026-01-02T10:00:00Z"}]}`),
 		}, nil)
+	}
+	dirs := []string{dir}
+	wantLoaded := len(entries)
+	if sameBatch {
+		dirs = append(dirs, later)
+		if laterMode == partialFirst {
+			dirs[0], dirs[1] = dirs[1], dirs[0]
+		}
+		wantSum = 150
+		wantLoaded++
+	}
+	if res, err := loadAll(t, st, proj, dirs...); err != nil || res.ResponsesLoaded != wantLoaded || res.FetchesCompleted != 0 {
+		t.Fatalf("first load: %+v, %v", res, err)
+	}
+	assertCheck("first load", false)
+	if intervening && !sameBatch {
 		if _, err := loadAll(t, st, proj, later); err != nil {
 			t.Fatal(err)
 		}

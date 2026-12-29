@@ -4,8 +4,9 @@
 // HTTP response), bodies/ (the exact response bytes) and run.json (which fetches finished). Load
 // validates every directory before it writes anything, then writes the responses with their
 // original fetch times in an order that lets the balance check see the complete transaction set:
-// account lists, then transaction pages grouped into fetches, then everything else. Each directory
-// has its own run, so balance readings and fetch completion are matched within that directory.
+// account lists first, then transaction pages grouped into fetches. Balances follow their own
+// listings but precede later partial listings. Each directory has its own run, so balance readings
+// and fetch completion are matched within that directory.
 //
 // Nothing from an index or a body reaches an error message: errors name the directory, the line
 // and the kind of problem only.
@@ -113,6 +114,11 @@ type fetchKey struct {
 	since, before int64 // UnixNano
 }
 
+type balanceEvidence struct {
+	fresh   bool
+	fetchID int64 // non-zero only when all readings belong to one held fetch
+}
+
 type fetchGroup struct {
 	key      fetchKey
 	pages    []*response
@@ -146,8 +152,8 @@ func Load(ctx context.Context, st *store.Store, proj Projector, dirs []string, n
 			return Result{}, err
 		}
 		all = append(all, rs...)
-		for k := range done {
-			complete[k] = true
+		for k, finished := range done {
+			complete[k] = finished
 		}
 	}
 	res := Result{Directories: len(dirs), ResponsesRead: len(all)}
@@ -281,17 +287,76 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			return err
 		}
 	}
-	for _, g := range order {
-		fctx, span := tr.Start(ctx, semconv.SpanCaptureFetch, trace.WithSpanKind(trace.SpanKindInternal))
-		run := &runs[g.key.dir]
-		err := writeFetch(fctx, q, run.id, g, &run.result)
-		endBatch(span, len(g.pages), err)
+	// A fresh balance needs its own incomplete listing even if no page is new. On a
+	// reload, the held readings identify the original run, not merely the same window.
+	balances := make(map[metaKey]balanceEvidence)
+	for _, r := range others {
+		if r.endpoint != "/balance" || r.account == "" {
+			continue
+		}
+		ids, err := store.APIResponseFetchIDs(ctx, q, r.endpoint, r.params, r.fetchedAt, r.sum)
 		if err != nil {
 			return err
 		}
+		k := metaKey{r.dir, r.account}
+		b, seen := balances[k]
+		b.fresh = b.fresh || len(ids) == 0
+		if len(ids) == 1 && (!seen || b.fetchID == ids[0]) {
+			b.fetchID = ids[0]
+		} else {
+			b.fetchID = 0
+		}
+		balances[k] = b
 	}
+	for k, finished := range complete {
+		if finished || groups[k] != nil {
+			continue
+		}
+		if balances[metaKey{k.dir, k.account}].fresh {
+			start, end := time.Unix(0, k.since), time.Unix(0, k.before)
+			if _, err := store.InsertFetch(ctx, q, store.Fetch{Source: sourceMonzo, Kind: store.FetchKindCapture,
+				AccountKey: &k.account, PeriodStart: &start, PeriodEnd: &end, RunID: runs[k.dir].id, StartedAt: metaStart[k.dir]}); err != nil {
+				return err
+			}
+		}
+	}
+	// Complete refetches can repair gaps before the balance check. A later partial
+	// listing cannot: record it after the reading so it neither changes the sum
+	// checked now nor escapes the intervening-transaction guard on late completion.
+	lastListing := make(map[metaKey]int)
+	for i, g := range order {
+		lastListing[metaKey{g.key.dir, g.key.account}] = i + 1
+	}
+	before := make([][]*response, len(order)+1)
 	for _, r := range others {
-		if err := storeMeta(r); err != nil {
+		position := len(order)
+		if r.endpoint == "/balance" {
+			for i := lastListing[metaKey{r.dir, r.account}]; i < len(order); i++ {
+				g := order[i]
+				if !g.complete && g.key.account == r.account && g.pages[0].fetchedAt.After(r.fetchedAt) {
+					position = i
+					break
+				}
+			}
+		}
+		before[position] = append(before[position], r)
+	}
+	for i, responses := range before {
+		for _, r := range responses {
+			if err := storeMeta(r); err != nil {
+				return err
+			}
+		}
+		if i == len(order) {
+			break
+		}
+		g := order[i]
+		fctx, span := tr.Start(ctx, semconv.SpanCaptureFetch, trace.WithSpanKind(trace.SpanKindInternal))
+		run := &runs[g.key.dir]
+		balance := balances[metaKey{g.key.dir, g.key.account}]
+		err := writeFetch(fctx, q, run.id, g, balance, &run.result)
+		endBatch(span, len(g.pages), err)
+		if err != nil {
 			return err
 		}
 	}
@@ -311,28 +376,53 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 }
 
 // writeFetch stores one transactions fetch and, when the capture finished it, its completion row
-// straight after the last page. A fetch whose pages were all stored already writes nothing.
+// straight after the last page. Held balances let us extend their own unfinished listing.
 //
 // A fetch with only some pages stored already (a capture loaded while it was still running, then
-// loaded again once finished) is stored again whole, under a new fetch row: a completion row
+// loaded again once finished) without a matching balance is stored again whole: a completion row
 // speaks for every page of its fetch, so the fetch it completes must hold them all. The pages
 // stored twice are harmless to the projection, which sees the same transactions again.
 //
 // A fetch whose pages are all stored already, and which the capture now marks complete, gets its
 // completion row on the fetch that holds exactly those pages, unless that fetch has one.
-func writeFetch(ctx context.Context, q store.DBTX, runID int64, g *fetchGroup, res *Result) error {
+func writeFetch(ctx context.Context, q store.DBTX, runID int64, g *fetchGroup, balance balanceEvidence, res *Result) error {
 	first, last := g.pages[0], g.pages[len(g.pages)-1]
-	held := 0
-	for _, r := range g.pages {
-		skip, err := exists(ctx, q, r)
+	var fetchID int64
+	var err error
+	if balance.fetchID != 0 {
+		fetchID, err = store.OpenCaptureFetch(ctx, q, balance.fetchID, first.since, first.before)
 		if err != nil {
 			return err
 		}
-		if skip {
+	}
+	held, prefix := 0, 0
+	for i, r := range g.pages {
+		ids, err := store.APIResponseFetchIDs(ctx, q, r.endpoint, r.params, r.fetchedAt, r.sum)
+		if err != nil {
+			return err
+		}
+		if len(ids) != 0 {
 			held++
 		}
+		if i == prefix && slices.Contains(ids, fetchID) {
+			prefix++
+		}
 	}
-	if held == len(g.pages) {
+	if fetchID != 0 {
+		n, err := store.CountAPIResponses(ctx, q, fetchID)
+		if err != nil {
+			return err
+		}
+		if n != prefix {
+			// A different set of pages cannot complete this listing.
+			fetchID, prefix = 0, 0
+		}
+	}
+	pages := g.pages[prefix:]
+	if held == len(g.pages) && !g.complete && balance.fresh {
+		// Keep a period marker in the new run without copying held pages.
+		pages = nil
+	} else if held == len(g.pages) && (fetchID == 0 || !g.complete) {
 		done, err := completeHeldFetch(ctx, q, g, res)
 		if err != nil {
 			return err
@@ -342,15 +432,17 @@ func writeFetch(ctx context.Context, q store.DBTX, runID int64, g *fetchGroup, r
 			return nil
 		}
 	}
-	account := first.account
-	fetchID, err := store.InsertFetch(ctx, q, store.Fetch{
-		Source: sourceMonzo, Kind: store.FetchKindCapture, AccountKey: &account,
-		PeriodStart: &first.since, PeriodEnd: &first.before, RunID: runID, StartedAt: first.fetchedAt,
-	})
-	if err != nil {
-		return err
+	if fetchID == 0 {
+		fetchID, err = store.InsertFetch(ctx, q, store.Fetch{
+			Source: sourceMonzo, Kind: store.FetchKindCapture, AccountKey: &first.account,
+			PeriodStart: &first.since, PeriodEnd: &first.before, RunID: runID, StartedAt: first.fetchedAt,
+		})
+		if err != nil {
+			return err
+		}
 	}
-	for _, r := range g.pages {
+	res.ResponsesSkipped += len(g.pages) - len(pages)
+	for _, r := range pages {
 		if err := insert(ctx, q, fetchID, r, res); err != nil {
 			return err
 		}
@@ -442,8 +534,7 @@ func insert(ctx context.Context, q store.DBTX, fetchID int64, r *response, res *
 	return nil
 }
 
-// readDir reads and validates one capture directory. The returned set holds the fetches run.json
-// marks complete.
+// readDir reads and validates one capture directory, including unfinished ranges.
 func readDir(dir string, pos int) ([]*response, map[fetchKey]bool, error) {
 	fail := func(line int, problem string) error {
 		if line > 0 {
@@ -543,7 +634,7 @@ func parseEntry(dir string, pos, line int, raw []byte) (*response, error) {
 	return r, nil
 }
 
-// readRun reads run.json and returns the fetches it marks complete.
+// readRun reads run.json and returns the completion state of each range.
 func readRun(dir string, pos int) (map[fetchKey]bool, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
 	if err != nil {
@@ -560,9 +651,7 @@ func readRun(dir string, pos int) (map[fetchKey]bool, error) {
 		if err1 != nil || err2 != nil {
 			return nil, fmt.Errorf("capture: %s: run.json range %d has an invalid time", dir, i+1)
 		}
-		if rg.Complete {
-			done[fetchKey{pos, rg.AccountID, since.UnixNano(), before.UnixNano()}] = true
-		}
+		done[fetchKey{pos, rg.AccountID, since.UnixNano(), before.UnixNano()}] = rg.Complete
 	}
 	return done, nil
 }
