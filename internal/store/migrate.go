@@ -48,7 +48,7 @@ var ErrRenormaliseRequired = errors.New("store: core was built by another normal
 func Migrate(ctx context.Context, ownerURL string, normaliserRev int, opts ...OpenOption) error {
 	cfg, err := pgx.ParseConfig(ownerURL)
 	if err != nil {
-		return fmt.Errorf("store: migrate: parse URL: %w", err)
+		return &poolConfigError{cause: err}
 	}
 	if oc := newOpenConfig(opts); oc.enabled() {
 		cfg.Tracer = oc.queryTracer()

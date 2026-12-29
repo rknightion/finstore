@@ -78,7 +78,11 @@ func Bootstrap(ctx context.Context, superuserURL, ownerPassword, appPassword str
 	if ownerPassword == "" || appPassword == "" {
 		return errors.New("store: bootstrap: both passwords must be set")
 	}
-	conn, err := pgx.Connect(ctx, superuserURL)
+	connCfg, err := pgx.ParseConfig(superuserURL)
+	if err != nil {
+		return &poolConfigError{cause: err}
+	}
+	conn, err := pgx.ConnectConfig(ctx, connCfg)
 	if err != nil {
 		return fmt.Errorf("store: bootstrap: connect: %w", err)
 	}
@@ -258,7 +262,11 @@ func mcpSettingsDrift(ctx context.Context, tx pgx.Tx) (MCPDrift, error) {
 // quoted by the server's format(%L), never concatenated here. Running it again with the same
 // password changes nothing.
 func EnableMCPLogin(ctx context.Context, superuserURL, password string) error {
-	conn, err := pgx.Connect(ctx, superuserURL)
+	connCfg, err := pgx.ParseConfig(superuserURL)
+	if err != nil {
+		return &poolConfigError{cause: err}
+	}
+	conn, err := pgx.ConnectConfig(ctx, connCfg)
 	if err != nil {
 		return fmt.Errorf("store: enable mcp login: connect: %w", err)
 	}

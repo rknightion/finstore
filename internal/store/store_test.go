@@ -26,6 +26,36 @@ import (
 // canary is a value no span, metric or log record may ever carry. It is made up.
 const canary = "CANARY-0d3c71-never-export"
 
+func TestDatabaseConfigurationDiagnostic(t *testing.T) {
+	ctx := t.Context()
+	const malformed = "password=syntheticLeft syntheticRight"
+	for name, call := range map[string]func() error{
+		"Bootstrap":      func() error { return store.Bootstrap(ctx, malformed, "owner", "app") },
+		"EnableMCPLogin": func() error { return store.EnableMCPLogin(ctx, malformed, "reader") },
+		"Migrate":        func() error { return store.Migrate(ctx, malformed, 1) },
+		"OpenReader": func() error {
+			r, err := store.OpenReader(ctx, malformed)
+			if r != nil {
+				r.Close()
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := call()
+			if err == nil {
+				t.Fatal("accepted malformed configuration")
+			}
+			if strings.Contains(err.Error(), "syntheticLeft") || strings.Contains(err.Error(), "syntheticRight") {
+				t.Error("diagnostic contains input text")
+			}
+			if err.Error() != "store: invalid database connection configuration" {
+				t.Error("want the standard configuration diagnostic")
+			}
+		})
+	}
+}
+
 // otlpStatusError is the OTLP status code of an error; the SDK's codes.Error is another number.
 const otlpStatusError = 2
 

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -120,9 +121,12 @@ func OpenReader(ctx context.Context, url string, opts ...OpenOption) (*Reader, e
 	oc := newOpenConfig(opts)
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("store: open reader: %w", err)
+		return nil, &poolConfigError{cause: err}
 	}
 	// Set after parsing, so nothing in the URL (pool_max_conns) overrides them.
+	// pgx applies this with Frontend.SetMaxBodyLen. Allow a full 64 MiB bank response
+	// as binary bytea, plus the row framing and metadata.
+	cfg.ConnConfig.MaxProtocolMessageBodyLen = 65 << 20
 	cfg.MaxConns = 1
 	cfg.MinConns = 0
 	cfg.AfterRelease = func(*pgx.Conn) bool { return false }
@@ -319,7 +323,7 @@ func read[T any](ctx context.Context, r *Reader, sql string, args []any, limits 
 	}
 	rows, err := tx.Query(qctx, sql, append(opts, args...)...)
 	if err != nil {
-		return nil, false, err
+		return nil, false, readerQueryError(err)
 	}
 	if onFields != nil {
 		onFields(rows.FieldDescriptions())
@@ -327,7 +331,7 @@ func read[T any](ctx context.Context, r *Reader, sql string, args []any, limits 
 	tm := pc.Conn().TypeMap()
 	total := 0
 	for rows.Next() {
-		if len(out) >= limits.MaxRows {
+		if len(out) >= limits.MaxRows || rawRowExceeds(rows, limits.MaxBytes) {
 			truncated = true
 			break
 		}
@@ -358,9 +362,60 @@ func read[T any](ctx context.Context, r *Reader, sql string, args []any, limits 
 		return out, true, nil
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return nil, false, readerQueryError(err)
 	}
 	return out, false, nil
+}
+
+func readerQueryError(err error) error {
+	var tooLarge *pgproto3.ExceededMaxBodyLenErr
+	if errors.As(err, &tooLarge) {
+		return fmt.Errorf("%w: row too large; select fewer or smaller values", ErrInvalid)
+	}
+	return err
+}
+
+// Check against the full row budget before decoding. Only the length of a bytea
+// is returned. The encoded result still determines how many rows fit together.
+func rawRowExceeds(rows pgx.Rows, budget int) bool {
+	fields := rows.FieldDescriptions()
+	for i, raw := range rows.RawValues() {
+		switch fields[i].DataTypeOID {
+		case pgtype.ByteaOID:
+			continue
+		case pgtype.JSONOID, pgtype.JSONBOID:
+			// Marshal compacts JSON. Ignore whitespace outside strings without
+			// allocating a compact copy. The final check includes any JSON escaping.
+			budget = chargeCompactJSON(raw, budget)
+		default:
+			budget -= len(raw)
+		}
+		if budget < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func chargeCompactJSON(raw []byte, budget int) int {
+	quoted, escaped := false, false
+	for _, b := range raw {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && b == '\\':
+			escaped = true
+		case b == '"':
+			quoted = !quoted
+		case !quoted && (b == ' ' || b == '\t' || b == '\r' || b == '\n'):
+			continue
+		}
+		budget--
+		if budget < 0 {
+			break
+		}
+	}
+	return budget
 }
 
 // infinityText is "infinity" or "-infinity" for a date or timestamp that is one.
@@ -380,7 +435,6 @@ func encodeValue(tm *pgtype.Map, oid uint32, raw []byte) (any, error) {
 	if raw == nil {
 		return nil, nil
 	}
-	text := string(raw)
 	switch oid {
 	case pgtype.ByteaOID:
 		return map[string]int{"bytea_length": len(raw)}, nil
@@ -412,6 +466,7 @@ func encodeValue(tm *pgtype.Map, oid uint32, raw []byte) (any, error) {
 		}
 		return t.Time.UTC().Format(time.RFC3339Nano), nil
 	case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID:
+		text := string(raw)
 		n, err := strconv.ParseInt(text, 10, 64)
 		if err != nil {
 			return nil, err
@@ -421,21 +476,21 @@ func encodeValue(tm *pgtype.Map, oid uint32, raw []byte) (any, error) {
 		}
 		return n, nil
 	case pgtype.Float4OID, pgtype.Float8OID:
+		text := string(raw)
 		f, err := strconv.ParseFloat(text, 64)
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return text, nil
 		}
 		return f, nil
 	case pgtype.BoolOID:
-		return text == "t", nil
+		return string(raw) == "t", nil
 	case pgtype.JSONBOID, pgtype.JSONOID:
 		if json.Valid(raw) {
 			return json.RawMessage(append([]byte(nil), raw...)), nil
 		}
-		return text, nil
 	}
 	// numeric, text, varchar, name, uuid and every other type: the text output.
-	return text, nil
+	return string(raw), nil
 }
 
 // --- the curated queries ---------------------------------------------------------------------
