@@ -204,12 +204,6 @@ func (s *Store) Ping(ctx context.Context) error {
 // writer lock.
 func (s *Store) DB() DBTX { return s.pool }
 
-// InTx runs fn in a transaction on the pool, committing when fn returns nil and rolling back
-// otherwise.
-func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(ctx, tx) })
-}
-
 // WithWriterLock takes the session-level advisory lock WriterLockKey on one connection, runs fn in
 // a transaction on that connection, commits when fn returns nil, and releases the lock. Two
 // writers in any process never run at once. Raw rows inserted and normalised inside fn are

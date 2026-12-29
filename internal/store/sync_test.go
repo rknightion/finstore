@@ -161,13 +161,12 @@ func TestBackfillWindowsAndRuns(t *testing.T) {
 	if err := store.CompleteBackfillWindow(ctx, q, w2.ID, s); err != nil {
 		t.Fatal(err)
 	}
-	inc, err := store.ListIncompleteBackfillWindows(ctx, q)
-	if err != nil || len(inc) != 1 || inc[0].ID != w.ID {
-		t.Fatalf("incomplete: %+v %v", inc, err)
-	}
 	all, err := store.ListBackfillWindows(ctx, q, "acc")
-	if err != nil || len(all) != 2 || all[0].ID != w.ID {
-		t.Fatalf("all: %+v %v", all, err)
+	if err != nil || len(all) != 2 || all[0].ID != w.ID || all[1].ID != w2.ID {
+		t.Fatalf("ListBackfillWindows: %+v %v", all, err)
+	}
+	if all[0].CompletedAt != nil || all[1].CompletedAt == nil || !all[1].CompletedAt.Equal(s) {
+		t.Fatalf("completion times: %v, %v; want nil, %v", all[0].CompletedAt, all[1].CompletedAt, s)
 	}
 
 	id, err := store.StartRun(ctx, q, "monzo", "hourly", s)
