@@ -71,11 +71,11 @@ func (t *runTally) add(pages, rows int) {
 	t.mu.Unlock()
 }
 
-// fail marks the run partial and keeps the first category.
+// fail marks the run partial and keeps the first category unless consent was lost.
 func (t *runTally) fail(category string) {
 	t.mu.Lock()
 	t.partial = true
-	if t.category == "" {
+	if t.category == "" || category == categoryConsentLost {
 		t.category = category
 	}
 	t.mu.Unlock()
@@ -295,8 +295,8 @@ func (w *Worker) backfillLocked(ctx context.Context, conn *pgx.Conn, cons store.
 }
 
 // backfillSteps lists the accounts, reads balances, fetches the ranges and reads balances, pots
-// and webhooks again. Only a failure to list the accounts, a store failure or lost permissions
-// is returned; anything else marks the run partial.
+// and webhooks again. Failure to list the accounts, lost permissions, lost consent and store
+// failures are returned. Recoverable bank failures on the remaining reads mark the run partial.
 func (w *Worker) backfillSteps(ctx context.Context, runID int64, deadline time.Time, tally *runTally) error {
 	q := w.st.DB()
 	listID, err := store.InsertFetch(ctx, q, store.Fetch{Source: Source, Kind: kindBackfill, RunID: runID, StartedAt: w.now()})
