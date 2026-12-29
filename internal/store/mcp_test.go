@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -211,6 +212,27 @@ func TestReaderTruncatesAtTheByteCap(t *testing.T) {
 	res, err = r.Query(ctx, "SELECT repeat('x', 5000)", store.Limits{MaxRows: 100, MaxBytes: 1000})
 	if err != nil || len(res.Rows) != 0 || !res.Truncated || res.Rows == nil {
 		t.Fatalf("one oversize row: %d rows (nil %v), truncated %v, %v", len(res.Rows), res.Rows == nil, res.Truncated, err)
+	}
+}
+
+func TestReaderMessageLimit(t *testing.T) {
+	r, _ := openReader(t)
+	ctx := t.Context()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := r.Query(ctx, "SELECT repeat('x', 72 * 1024 * 1024)", smallLimits)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, store.ErrInvalid) || !strings.Contains(err.Error(), "row too large") {
+		t.Errorf("want a row too large input error, got %v", err)
+	}
+	// Leave room for connection setup and unrelated runtime work, well below one cell.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
+		t.Errorf("reader allocated %d bytes", allocated)
+	}
+	res, err := r.Query(ctx, "SELECT repeat('x', 2048)::bytea", store.Limits{MaxRows: 1, MaxBytes: 100})
+	encoded, _ := json.Marshal(res.Rows)
+	if err != nil || res.Truncated || string(encoded) != `[[{"bytea_length":2048}]]` {
+		t.Fatalf("next query: %s, truncated %v, %v", encoded, res.Truncated, err)
 	}
 }
 
