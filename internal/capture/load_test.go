@@ -723,7 +723,7 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 }
 
 func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
-	for _, mode := range []string{"no pages", "held page", "extra page"} {
+	for _, mode := range []string{"no pages", "held page", "extra page", "late page"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			super := testpg.Migrated(t, ledger.NormaliserRev)
@@ -750,6 +750,11 @@ func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
 				meta("/balance", params, 200, at(4), `{"balance":100}`),
 			}
 			page := txPage(account, y24s, y24b, at(2), `{"transactions":[]}`)
+			extra := txPage(account, y24s, y24b, at(3), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`)
+			if mode == "late page" {
+				page = extra
+				extra = txPage(account, y24s, y24b, at(5), `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`)
+			}
 			ranges := []rng{{Account: account, Since: y24s, Before: y24b}}
 			load := func(es []entry) capture.Result {
 				t.Helper()
@@ -774,13 +779,19 @@ func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
 			}
 			ranges[0].Complete = true
 			ranges[0].Pages++
-			entries = append(entries, txPage(account, y24s, y24b, at(3), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`))
+			entries = append(entries, extra)
 			if res := load(entries); res.FetchesCompleted != 1 || res.ResponsesSkipped < 3 {
 				t.Fatalf("completion: %+v", res)
 			}
 			check := func() {
 				t.Helper()
 				rec, err := core.GetReconciliation(ctx, id)
+				if mode == "late page" {
+					if err != nil || rec.RunningSumMinor != 125 || rec.LastCheckAt != nil || rec.LastDiffMinor != nil {
+						t.Errorf("stale balance should remain unchecked after the sum reaches 125: sum=%d check=%v err=%v", rec.RunningSumMinor, rec.LastCheckAt, err)
+					}
+					return
+				}
 				if err != nil || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
 					t.Fatalf("missing passing check at closing balance: %+v, %v", rec, err)
 				}
