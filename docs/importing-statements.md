@@ -69,10 +69,13 @@ is corrected, `finstore renormalise` reads every stored file again.
   previous one plus `amount`. Rows are oldest first, and a file whose dates go backwards is
   rejected.
 
-Importing a statement of the same format that overlaps one already imported is safe when the shared
-rows match: identical rows keep the same key and are stored once. That is how a part-month
-statement followed by the full month works. Statements can be imported in any order, oldest last
-if that is how you find them.
+When statements of the same format overlap and the shared rows match, those rows keep the same
+keys and are stored once. That is how a part-month statement followed by the full month works.
+Statements can be imported in any order, oldest last if that is how you find them.
+
+Include all of a day's transactions in each file that covers that day, especially when making a
+CSV by hand. If two identical transactions from the same day are split across overlapping files
+of the same format, finstore can store them as one even when coverage shows `reconciled`.
 
 Overlapping statements in different formats (for example `halifax-pdf` and `manual-csv` covering
 the same days), or a re-imported file where a row's description, amount or running balance changed,
