@@ -32,6 +32,8 @@ type Options struct {
 	Kids string
 	// PageDictExtra is written inside every page dictionary.
 	PageDictExtra string
+	// ToUnicode supplies a character map for F1 instead of WinAnsi encoding.
+	ToUnicode []byte
 }
 
 // Build returns a PDF with one page per content stream. Every page can draw text in font /F1,
@@ -47,6 +49,13 @@ func Build(contents [][]byte, o Options) []byte {
 	)
 	firstContent := firstPg + n
 	objStm := firstContent + n
+	streams := contents
+	encoding := "/Encoding /WinAnsiEncoding"
+	if o.ToUnicode != nil {
+		encoding = fmt.Sprintf("/ToUnicode %d 0 R", objStm)
+		streams = append(contents[:n:n], o.ToUnicode)
+		objStm++
+	}
 	xrefStm := objStm + 1
 	size := xrefStm + 1
 
@@ -63,7 +72,7 @@ func Build(contents [][]byte, o Options) []byte {
 	}
 	held = append(held, fmt.Sprintf("<< /Type /Pages /Count %d /Kids [%s] >>", n, kidList))
 	widths := strings.TrimSpace(strings.Repeat("500 ", 95))
-	held = append(held, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding"+
+	held = append(held, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica "+encoding+
 		" /FirstChar 32 /LastChar 126 /Widths ["+widths+"] >>")
 	for i := range contents {
 		held = append(held, fmt.Sprintf("<< /Type /Page /Parent %d 0 R /MediaBox [0 0 612 792] /Contents %d 0 R"+
@@ -80,7 +89,7 @@ func Build(contents [][]byte, o Options) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
 	offsets := make(map[int]int)
-	for i, c := range contents {
+	for i, c := range streams {
 		data, filter := c, ""
 		if !o.Uncompressed {
 			data, filter = deflate(c), "/Filter /FlateDecode "

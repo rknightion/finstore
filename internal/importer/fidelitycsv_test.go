@@ -277,6 +277,8 @@ func TestFidelityTransactionsRejectsTheWholeFile(t *testing.T) {
 		{"bad completion date", withRows(fidRow("05 Mar 2030", "7 Mar", "Cash Interest", "Cash", fidSIPP, fidAcct, "", "1.00", "0", "", "REFBAD01", "Completed")), "date"},
 		{"amount with three decimals", withRows(fidCash("Cash Interest", fidAcct, fidSIPP, "1.005", "REFBAD01")), "amount"},
 		{"blank amount", withRows(fidCash("Cash Interest", fidAcct, fidSIPP, "", "REFBAD01")), "amount"},
+		{"quantity with 14 whole digits", withRows(fidSec("Buy", fidFund, fidAcct, "1.00", "10000000000000", "1.00", "REFBAD01")), "quantity"},
+		{"price with 11 decimal places", withRows(fidSec("Buy", fidFund, fidAcct, "1.00", "1", "1.00000000001", "REFBAD01")), "price"},
 		{"signed quantity", withRows(fidSec("Buy", fidFund, fidAcct, "1.00", "-1", "1.00", "REFBAD01")), "quantity"},
 		{"exponent quantity", withRows(fidSec("Buy", fidFund, fidAcct, "1.00", "1e3", "1.00", "REFBAD01")), "quantity"},
 		{"bad price", withRows(fidSec("Buy", fidFund, fidAcct, "1.00", "1", "-1.00", "REFBAD01")), "price"},
@@ -309,6 +311,20 @@ func TestFidelityTransactionsRejectsTheWholeFile(t *testing.T) {
 	// The unmutated shape is accepted, so each refusal above is its own mutation's.
 	if res := fidTxResult(t, fidTx(good, fidSec("Buy", fidFund, fidAcct, "107.50", "10", "10.00", "REFBAD01"))); len(res.Events) != 2 {
 		t.Fatalf("baseline %+v", res)
+	}
+}
+
+func TestFidelityDecimalPrecision(t *testing.T) {
+	const decimal = "1234567890123.1234567890"
+	tx := fidTxResult(t, fidTx(fidSec("Buy", fidFund, fidAcct, "1.00", decimal, decimal, "BUY00001")))
+	if ev := tx.Events[0]; ev.Units != decimal || ev.Price != decimal {
+		t.Fatalf("event %+v", ev)
+	}
+	summary := fidSumResult(t, fidSummary(
+		fidSumRow("Account", "", fidAcct, fidSIPP, "", "", "1.00", "", "0.00", "", ""),
+		fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "0000000000100.0000000000", "0000000000001.0000000000", "1.00", "GBP", "", "", "")), time.UTC)
+	if h := summary.Holdings[0]; h.ValueMinor != 100 {
+		t.Fatalf("holding %+v", h)
 	}
 }
 
@@ -505,6 +521,10 @@ func TestFidelityValueCheckBoundary(t *testing.T) {
 
 func TestFidelitySummaryRejects(t *testing.T) {
 	account := fidSumRow("Account", "", fidAcct, fidSIPP, "", "", "100.00", "", "100.00", "", "")
+	withAsset := func(price, quantity string) []byte {
+		return fidSummary(fidSumRow("Account", "", fidAcct, fidSIPP, "", "", "1.00", "", "0.00", "", ""),
+			fidSumRow("Asset", fidFund, fidAcct, fidSIPP, price, quantity, "1.00", "GBP", "", "", ""))
+	}
 	build := func(date, clock, header string, rows ...string) []byte {
 		b := fidSummaryAt(date, clock, rows...)
 		return bytes.Replace(b, []byte(fidSumHeader), []byte(header), 1)
@@ -529,6 +549,8 @@ func TestFidelitySummaryRejects(t *testing.T) {
 			fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "100", "1", "1.00", "GBP", "", "", ""),
 			fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "100", "1", "1.00", "GBP", "", "", "")), "repeated row"},
 		{"asset product differs from its account", fidSummary(account, fidSumRow("Asset", fidFund, fidAcct, fidISA, "100", "1", "1.00", "GBP", "", "", "")), "product conflict"},
+		{"quantity with 11 decimal places", withAsset("100", "1.00000000001"), "quantity"},
+		{"price with 14 whole digits", withAsset("00000000000100", "1"), "price"},
 		{"bad quantity", fidSummary(account, fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "100", "-1", "1.00", "GBP", "", "", "")), "quantity"},
 		{"bad price", fidSummary(account, fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "n/a", "1", "1.00", "GBP", "", "", "")), "price"},
 		{"bad value", fidSummary(account, fidSumRow("Asset", fidFund, fidAcct, fidSIPP, "100", "1", "one pound", "GBP", "", "", "")), "amount"},

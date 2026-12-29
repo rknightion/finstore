@@ -100,7 +100,7 @@ var fidelityProducts = map[string]string{
 }
 
 var (
-	fidDecimalRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
+	fidDecimalRE = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,10})?$`)
 	fidTickerRE  = regexp.MustCompile(`\(([^()]*)\)$`)
 )
 
