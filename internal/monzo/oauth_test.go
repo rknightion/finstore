@@ -118,6 +118,63 @@ func TestConcurrentCallersNeedingARefreshMakeOneTokenRequest(t *testing.T) {
 	}
 }
 
+func TestConcurrentTransactionReadsRespectConsent(t *testing.T) {
+	t.Parallel()
+	h := connected(t, nil)
+	h.nearExpiry()
+	h.fake.FailNextToken(http.StatusBadRequest)
+
+	ctx := t.Context()
+	now := h.fake.Now()
+	fetchID, err := store.InsertFetch(ctx, h.st.DB(), store.Fetch{Source: Source, Kind: kindBackfill, StartedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readPage := func() error {
+		_, err := h.w.api.transactionsPage(withFetch(ctx, fetchID), "acc_test_1", formatTime(now.Add(-time.Hour)), now)
+		return err
+	}
+	refreshStarted, nextReady := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	h.mu.Lock()
+	h.onRequest = func(r *http.Request) {
+		if r.URL.Path == tokenPath {
+			first.Do(func() {
+				close(refreshStarted)
+				select {
+				case <-nextReady:
+				case <-ctx.Done():
+				}
+			})
+		}
+	}
+	h.mu.Unlock()
+
+	// Keep the range context live for both calls rather than depending on cancellation order.
+	before := len(h.fake.Requests())
+	firstResult := make(chan error, 1)
+	go func() { firstResult <- readPage() }()
+	select {
+	case <-refreshStarted:
+	case err := <-firstResult:
+		t.Fatalf("first page returned before refresh: %v", err)
+	}
+	nextResult := make(chan error, 1)
+	go func() {
+		close(nextReady)
+		nextResult <- readPage()
+	}()
+	if err := <-firstResult; !errors.Is(err, ErrConsentLost) {
+		t.Errorf("first page error = %v, want ErrConsentLost", err)
+	}
+	if err := <-nextResult; !errors.Is(err, ErrConsentLost) {
+		t.Errorf("next page error = %v, want ErrConsentLost", err)
+	}
+	if requests := h.fake.Requests()[before:]; len(requests) != 1 || requests[0].Path != tokenPath {
+		t.Errorf("bank requests = %d, want only the original refresh", len(requests))
+	}
+}
+
 func TestTokenWithMoreThanAnHourLeftIsNotRefreshed(t *testing.T) {
 	t.Parallel()
 	h := connected(t, nil)
