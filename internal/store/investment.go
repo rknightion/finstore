@@ -247,11 +247,10 @@ func (c Core) insertInvestmentEventVersion(ctx context.Context, id uuid.UUID, no
 	return nil
 }
 
-// ApplyInvestmentEvent is ApplyTransaction's version logic for an investment event: a sighting adds
-// a version unless its state is recorded beside it in seen time; the row mirrors the newest
-// sighting by seen time (at equal times, the later raw row) and keeps disappeared_at; an older
-// sighting, such as an old file imported late, never changes the row. e's version columns are
-// ignored.
+// ApplyInvestmentEvent adds a version unless the sighting's state is recorded beside it in seen
+// time. The row keeps disappeared_at and mirrors the newest sighting by seen time (the later raw
+// row breaks ties during import). The ledger uses the file's import time, not a date in the file,
+// so an older file imported later can replace the current content. e's version columns are ignored.
 func (c Core) ApplyInvestmentEvent(ctx context.Context, e InvestmentEvent, content json.RawMessage, hash []byte, seenAt time.Time, rawSeq int64) (ApplyOutcome, error) {
 	prev, err := c.GetInvestmentEvent(ctx, e.ID)
 	if errors.Is(err, ErrNotFound) {
@@ -498,7 +497,8 @@ type TradeNote struct {
 }
 
 // PutTradeNote stores n as the note of its platform, account number and reference, unless a note
-// from a higher raw seq is already there.
+// from a higher raw seq is already there. Raw seq follows import order, not document dates, so an
+// older file imported later can replace the current note.
 func (c Core) PutTradeNote(ctx context.Context, n TradeNote) error {
 	_, err := c.q.Exec(ctx, c.sql(`INSERT INTO core.trade_note AS t (platform_id, account_key, reference, raw_seq, isin, executed_at,
 		  venue, units, exact_price, gross_minor, fee_minor, tax_minor, net_minor, settle_date)

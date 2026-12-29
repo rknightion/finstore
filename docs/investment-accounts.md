@@ -51,6 +51,10 @@ refuses these accounts. `account accept-difference` refuses them too, except for
 that has ended (see [Checking the cash](#freetrade-activity-statements)). Any other permanent difference
 stays an honest `mismatch`.
 
+Finstore assumes that overlapping exports print identical content for an event or trade note with
+the same key. If the content differs, a later import can replace the stored content even if the
+file itself is older. Dates printed in the file do not decide which content is current.
+
 A child is **import due** when its newest valuation is more than 70 days old, or it has none, so a
 two-month routine does not raise it. The bank statement threshold stays 35 days.
 
@@ -187,8 +191,8 @@ Order date,Completion date,Transaction type,Investments,Product Wrapper,Account 
   with a 7.50 fee is a security row, a `Cash Out For Buy` of 100.00 and a `Dealing Fee` of 7.50, and
   it takes 107.50 out of cash.
 - Each row's Reference Number is its key. A blank reference, or one that appears twice in the file,
-  rejects the file. Importing two exports whose dates overlap is safe: a row printed by both has the
-  same reference and the same content, so it is stored once and gains no new version.
+  rejects the file. A row repeated unchanged across overlapping exports is stored once and gains no
+  new version.
 - The list of provider types is closed. An unknown type, or a type on the wrong kind of row, rejects
   the file, and so does an amount whose sign contradicts its type (for example a `Buy` of a negative
   amount or a `Dealing Fee` of a positive one). No contribution, dividend or transfer out row has been
