@@ -27,8 +27,6 @@ const (
 	AttemptTTL = time.Hour
 	// Lifetime is how long an approved consent is expected to last.
 	Lifetime = 90 * 24 * time.Hour
-	// ExpiringWithin is how close to its expected expiry an active consent counts as expiring.
-	ExpiringWithin = 14 * 24 * time.Hour
 
 	stateBytes = 32
 )
@@ -254,33 +252,13 @@ func (m *Manager) Expired(ctx context.Context, q store.DBTX, id int64) (store.Co
 	return c, transitionErr(err)
 }
 
-// Status is the current consent as the status page and the metrics see it.
-type Status struct {
-	store.Consent
-	// DaysToExpiry is the whole days left before the expected expiry, rounded down and never below
-	// zero; nil when the consent has no expected expiry or has ended.
-	DaysToExpiry *int
-	// Expiring is true for an active consent whose expected expiry is within ExpiringWithin.
-	Expiring bool
-}
-
-// Current returns the source's current consent, or ErrNoConsent.
-func (m *Manager) Current(ctx context.Context, q store.DBTX) (Status, error) {
+// Current reads the source's stored current consent. If there is none, it returns ErrNoConsent.
+func (m *Manager) Current(ctx context.Context, q store.DBTX) (store.Consent, error) {
 	c, err := store.CurrentConsent(ctx, q, m.source)
 	if errors.Is(err, store.ErrNotFound) {
-		return Status{}, ErrNoConsent
+		return store.Consent{}, ErrNoConsent
 	}
-	if err != nil {
-		return Status{}, err
-	}
-	s := Status{Consent: c}
-	if c.ExpectedExpiryAt != nil && c.State == store.ConsentActive {
-		left := c.ExpectedExpiryAt.Sub(m.now())
-		days := max(int(left/(24*time.Hour)), 0)
-		s.DaysToExpiry = &days
-		s.Expiring = left < ExpiringWithin
-	}
-	return s, nil
+	return c, err
 }
 
 func transitionErr(err error) error {
