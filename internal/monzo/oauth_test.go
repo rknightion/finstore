@@ -132,16 +132,31 @@ func TestTokenWithMoreThanAnHourLeftIsNotRefreshed(t *testing.T) {
 
 func TestRejectedRefreshMarksTheConsentLost(t *testing.T) {
 	t.Parallel()
-	h := connected(t, nil)
-	h.nearExpiry()
-	h.fake.FailNextToken(http.StatusBadRequest)
-	err := h.w.RunScheduled(context.Background(), KindHourly)
-	if !errors.Is(err, ErrConsentLost) {
-		t.Fatalf("RunScheduled = %v, want ErrConsentLost", err)
-	}
-	c := h.consent()
-	if c.State != store.ConsentLost || c.EndReason == nil || *c.EndReason != string(consent.ReasonRefreshRejected) {
-		t.Fatalf("consent = %s %v, want lost refresh_rejected", c.State, c.EndReason)
+	for name, status := range map[string]int{
+		"bad request":  http.StatusBadRequest,
+		"unauthorised": http.StatusUnauthorized,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := connected(t, nil)
+			h.nearExpiry()
+			h.fake.FailNextToken(status)
+			err := h.w.RunScheduled(context.Background(), KindHourly)
+			if !errors.Is(err, ErrConsentLost) {
+				t.Fatalf("RunScheduled = %v, want ErrConsentLost", err)
+			}
+			c := h.consent()
+			if c.State != store.ConsentLost || c.EndReason == nil || *c.EndReason != string(consent.ReasonRefreshRejected) {
+				t.Fatalf("consent = %s %v, want lost refresh_rejected", c.State, c.EndReason)
+			}
+			run := h.lastRun(KindHourly)
+			if run.ErrorCategory == nil {
+				t.Fatal("run has no error category, want consent_lost")
+			}
+			if got := *run.ErrorCategory; got != "consent_lost" {
+				t.Errorf("run error category = %q, want consent_lost", got)
+			}
+		})
 	}
 }
 
