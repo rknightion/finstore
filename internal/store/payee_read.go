@@ -83,8 +83,6 @@ type PayeeDetail struct {
 	Rows    []PayeeSummary
 	Rules   []PayeeRuleStatus
 	Series  []PayeeSeries
-	// SeriesKnown is true when agent.recurring_payments exists, so an empty Series means none.
-	SeriesKnown bool
 }
 
 // ShowPayee returns the payee that key belongs to. It returns ErrNotFound when no transaction
@@ -128,15 +126,6 @@ func ShowPayee(ctx context.Context, q DBTX, key string) (PayeeDetail, error) {
 	}); err != nil {
 		return d, fmt.Errorf("store: show payee: %w", err)
 	}
-	// Series come from agent.recurring_payments, which a database may not have yet.
-	var exists bool
-	if err := q.QueryRow(ctx, `SELECT to_regclass('agent.recurring_payments') IS NOT NULL`).Scan(&exists); err != nil {
-		return d, fmt.Errorf("store: show payee: %w", err)
-	}
-	if !exists {
-		return d, nil
-	}
-	d.SeriesKnown = true
 	rows, err = q.Query(ctx, `SELECT series_key, cadence, status, typical_amount_minor, currency, operator_state
 		FROM agent.recurring_payments WHERE payee_id = $1 ORDER BY series_key`, id)
 	if err != nil {

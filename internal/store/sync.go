@@ -408,20 +408,6 @@ func CompleteBackfillWindow(ctx context.Context, q DBTX, id int64, at time.Time)
 	return nil
 }
 
-// ListIncompleteBackfillWindows returns every window with no completion, newest period first.
-func ListIncompleteBackfillWindows(ctx context.Context, q DBTX) ([]BackfillWindow, error) {
-	rows, err := q.Query(ctx, `SELECT `+backfillColumns+` FROM sync.backfill_window
-		WHERE completed_at IS NULL ORDER BY period_start DESC, account_key, id`)
-	if err != nil {
-		return nil, fmt.Errorf("store: list incomplete backfill windows: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, scanBackfill)
-	if err != nil {
-		return nil, fmt.Errorf("store: list incomplete backfill windows: %w", err)
-	}
-	return out, nil
-}
-
 // ListBackfillWindows returns every window of an account, oldest period first.
 func ListBackfillWindows(ctx context.Context, q DBTX, accountKey string) ([]BackfillWindow, error) {
 	rows, err := q.Query(ctx, `SELECT `+backfillColumns+` FROM sync.backfill_window

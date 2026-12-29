@@ -168,12 +168,10 @@ func TestApprovalMakesConsentActiveFor90Days(t *testing.T) {
 	}
 
 	c.advance(80*24*time.Hour + time.Hour)
-	st, err := m.Current(ctx, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.DaysToExpiry == nil || *st.DaysToExpiry != 9 || !st.Expiring {
-		t.Fatalf("status after 80 days = days %v expiring %v, want 9 and true", st.DaysToExpiry, st.Expiring)
+	cur, err := m.Current(ctx, q)
+	if err != nil || cur.ID != cons.ID || cur.State != store.ConsentActive ||
+		cur.ExpectedExpiryAt == nil || !cur.ExpectedExpiryAt.Equal(want) {
+		t.Fatalf("Current after 80 days = %+v, %v; want active consent %d with expiry %v", cur, err, cons.ID, want)
 	}
 }
 
@@ -229,9 +227,9 @@ func TestConsentExpiresOnlyOnceItsExpectedExpiryHasPassed(t *testing.T) {
 	if err != nil || !changed || got.State != store.ConsentExpired {
 		t.Fatalf("at expiry: %+v changed=%v %v", got, changed, err)
 	}
-	st, err := m.Current(ctx, q)
-	if err != nil || st.State != store.ConsentExpired || st.DaysToExpiry != nil {
-		t.Fatalf("Current after expiry = %+v, %v", st, err)
+	cur, err := m.Current(ctx, q)
+	if err != nil || cur.ID != cons.ID || cur.State != store.ConsentExpired {
+		t.Fatalf("Current after expiry = %+v, %v", cur, err)
 	}
 }
 

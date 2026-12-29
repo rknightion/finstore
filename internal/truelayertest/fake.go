@@ -173,10 +173,6 @@ type Option func(*Fake)
 // WithClock sets the time source. Advance adds to whatever it returns.
 func WithClock(now func() time.Time) Option { return func(f *Fake) { f.base = now } }
 
-// WithEarliestFrom sets the earliest from date a transactions call accepts; an earlier one is
-// refused with 400 invalid_date_range. The default is 2021-01-01.
-func WithEarliestFrom(d time.Time) Option { return func(f *Fake) { f.earliest = civil(d) } }
-
 // WithConsentLifetime sets how long after a code exchange the consent ends, as /data/v1/me
 // reports it. The default is ConsentLifetime.
 func WithConsentLifetime(d time.Duration) Option { return func(f *Fake) { f.consentLife = d } }
@@ -195,12 +191,10 @@ type txn struct {
 
 type account struct {
 	Account
-	served []string
-	txs    []*txn
-	sos    []StandingOrder
-	dds    []DirectDebit
-	// balance overrides the balance computed from the transactions when set.
-	balance *int64
+	served  []string
+	txs     []*txn
+	sos     []StandingOrder
+	dds     []DirectDebit
 	pending []PendingTxn
 }
 
@@ -356,13 +350,6 @@ func (f *Fake) AddTransaction(providerID, accountID string, t Transaction) Trans
 	return t
 }
 
-// SetBalance overrides an account's current balance, simulating a mismatch with its transactions.
-func (f *Fake) SetBalance(providerID, accountID string, minor int64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.prov(providerID).account(accountID).balance = &minor
-}
-
 // AddStandingOrder adds a standing order to an account.
 func (f *Fake) AddStandingOrder(providerID, accountID string, s StandingOrder) {
 	f.mu.Lock()
@@ -462,19 +449,12 @@ func (f *Fake) FailWith(providerID, template string, status int, code string, n 
 // SetSCAWindow makes a provider's standing orders and direct debits readable only for window after
 // the consent's code exchange, as a bank whose SCA exemption has expired: a read at or after that
 // moment answers 403 sca_exceeded, with a window of zero every read (a connect's too). Every other
-// path is unaffected. ClearSCAWindow undoes it.
+// path is unaffected.
 func (f *Fake) SetSCAWindow(providerID string, window time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := f.prov(providerID)
 	p.sca, p.scaWindow = true, window
-}
-
-// ClearSCAWindow makes a provider's mandate reads unrestricted again.
-func (f *Fake) ClearSCAWindow(providerID string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.prov(providerID).sca = false
 }
 
 // FailMe makes the next n /data/v1/me calls to a provider answer 500.
@@ -859,9 +839,6 @@ func balance(a *account, now time.Time) reply {
 	cur := a.Opening
 	if len(after) > 0 {
 		cur = after[len(after)-1]
-	}
-	if a.balance != nil {
-		cur = *a.balance
 	}
 	return results(map[string]any{
 		"currency": a.Currency, "available": Money(cur), "current": Money(cur), "overdraft": Money(0),

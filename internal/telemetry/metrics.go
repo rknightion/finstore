@@ -179,17 +179,7 @@ func (m *Metrics) SyncSucceeded(ctx context.Context, source string, at time.Time
 	m.syncLastSuccess.Record(ctx, at.Unix(), metric.WithAttributes(attribute.String(semconv.AttrSource, source)))
 }
 
-// SyncRun counts a finished run.
-func (m *Metrics) SyncRun(ctx context.Context, source, kind, outcome string) {
-	m.syncRuns.Add(ctx, 1, metric.WithAttributes(
-		attribute.String(semconv.AttrSource, source),
-		attribute.String(semconv.AttrKind, kind),
-		attribute.String(semconv.AttrOutcome, outcome)))
-}
-
-// SyncRunWithCategory counts a finished run as SyncRun does, adding its error category as
-// error_category when it has one, so runs that ended for one reason (rate_limited, say) can be
-// counted.
+// SyncRunWithCategory counts a finished run. It adds error_category only when category is non-empty.
 func (m *Metrics) SyncRunWithCategory(ctx context.Context, source, kind, outcome, category string) {
 	attrs := []attribute.KeyValue{
 		attribute.String(semconv.AttrSource, source),

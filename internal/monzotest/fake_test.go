@@ -414,11 +414,6 @@ func TestAccountsBalancesPotsAndMerchant(t *testing.T) {
 	if b, tb := bal(); b != 700 || tb != 750 {
 		t.Errorf("balance %d total %d", b, tb)
 	}
-	f.SetBalance(acct, 123)
-	if b, _ := bal(); b != 123 {
-		t.Errorf("override %d", b)
-	}
-	f.ClearBalance(acct)
 	f.SetTransactionAmount("tx_test_a", 2000)
 	if b, _ := bal(); b != 1700 {
 		t.Errorf("after amount change %d", b)
@@ -442,11 +437,10 @@ func TestAccountsBalancesPotsAndMerchant(t *testing.T) {
 		t.Errorf("expanded merchant: %s", b)
 	}
 
-	if !f.SettleTransaction("tx_test_b", now) || !f.RemoveTransaction("tx_test_c") || f.RemoveTransaction("tx_test_c") {
-		t.Error("settle/remove helpers")
+	if !f.RemoveTransaction("tx_test_c") || f.RemoveTransaction("tx_test_c") {
+		t.Error("RemoveTransaction should report success only on the first removal")
 	}
-	_, b = c.get("/transactions", url.Values{"account_id": {acct}})
-	if strings.Contains(string(b), "tx_test_c") || !strings.Contains(string(b), `"settled":"`+now.UTC().Format(time.RFC3339Nano)+`"`) {
-		t.Errorf("after helpers: %s", b)
+	if st, b := c.get("/transactions", url.Values{"account_id": {acct}}); st != http.StatusOK || strings.Contains(string(b), "tx_test_c") {
+		t.Errorf("after RemoveTransaction: HTTP %d, %s", st, b)
 	}
 }

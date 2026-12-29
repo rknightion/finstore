@@ -90,13 +90,8 @@ func TestPayeeReads(t *testing.T) {
 	if _, err := store.ShowPayee(ctx, f.q, "n:no such"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("ShowPayee(unknown) = %v, want ErrNotFound", err)
 	}
-	// Series are listed only when the recurring payments view exists.
-	var exists bool
-	if err := f.q.QueryRow(ctx, `SELECT to_regclass('agent.recurring_payments') IS NOT NULL`).Scan(&exists); err != nil {
-		t.Fatal(err)
-	}
-	if d.SeriesKnown != exists {
-		t.Errorf("SeriesKnown = %v with the view present = %v", d.SeriesKnown, exists)
+	if len(d.Series) != 0 {
+		t.Errorf("ShowPayee series = %+v, want none for this payee", d.Series)
 	}
 
 	// EffectivePayeeState counts the keys of the payee and takes the operator's name.

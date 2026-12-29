@@ -452,12 +452,12 @@ func (w *Worker) Resume(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	w.recordConsent(ctx, cur.Consent)
-	if lost, err := w.loseIfTokenMissing(ctx, cur.Consent); err != nil || lost {
+	w.recordConsent(ctx, cur)
+	if lost, err := w.loseIfTokenMissing(ctx, cur); err != nil || lost {
 		return err
 	}
 	if cur.State == store.ConsentAwaitingApproval {
-		if err := w.recordMissingConnectRun(ctx, cur.Consent); err != nil {
+		if err := w.recordMissingConnectRun(ctx, cur); err != nil {
 			return err
 		}
 		id := cur.ID
@@ -549,11 +549,6 @@ func (w *Worker) recordMissingConnectRun(ctx context.Context, c store.Consent) e
 	w.log.WarnContext(ctx, "truelayer connect run recorded by a restart: the callback could not record it", semconv.LogRunID, runID,
 		semconv.LogOutcome, outcomePartial, semconv.LogErrorCategory, tally.category)
 	return nil
-}
-
-// Consent returns the current consent with its days to expiry, or consent.ErrNoConsent.
-func (w *Worker) Consent(ctx context.Context) (consent.Status, error) {
-	return w.consents.Current(ctx, w.st.DB())
 }
 
 // Wait blocks until all background work has finished.

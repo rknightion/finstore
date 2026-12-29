@@ -231,8 +231,8 @@ func (w *Worker) Resume(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	w.recordConsent(ctx, cur.Consent)
-	if lost, err := w.loseIfTokenMissing(ctx, cur.Consent); err != nil || lost {
+	w.recordConsent(ctx, cur)
+	if lost, err := w.loseIfTokenMissing(ctx, cur); err != nil || lost {
 		return err
 	}
 	switch {
@@ -242,11 +242,6 @@ func (w *Worker) Resume(ctx context.Context) (err error) {
 		w.goConnect(trace.LinkFromContext(ctx), func(ctx context.Context) { w.backfillLogged(ctx, cur.ID) })
 	}
 	return nil
-}
-
-// Consent returns the current consent with its days to expiry, or consent.ErrNoConsent.
-func (w *Worker) Consent(ctx context.Context) (consent.Status, error) {
-	return w.consents.Current(ctx, w.st.DB())
 }
 
 // Wait blocks until all background work has finished.

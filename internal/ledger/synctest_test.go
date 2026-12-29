@@ -331,15 +331,15 @@ func TestSynctestReconciliationTimestampsAndCalendarBoundaries(t *testing.T) {
 					{AccountID: accID, RawSeq: 2, FirstDate: mar1, LastDate: time.Date(2000, time.March, 31, 0, 0, 0, 0, time.UTC), OpeningMinor: bal, ClosingMinor: bal, ExactPeriod: true},
 				}
 
-				gBefore, tBefore := continuity(stmtsAbut)
+				gBefore, tBefore, _ := statementChains(orderStatements(stmtsAbut), nil, nil)
 				// Advance the virtual wall clock arbitrarily; ledger projection must not depend on time.Now().
 				time.Sleep(time.Duration(sleepHours) * time.Hour)
-				gAfter, tAfter := continuity(stmtsAbut)
+				gAfter, tAfter, _ := statementChains(orderStatements(stmtsAbut), nil, nil)
 
 				if len(gBefore) != 0 || len(gAfter) != 0 || !tBefore.Equal(tAfter) {
 					inner.Fatalf("leap-day abutting continuity varied or gapped: before=(%v,%v) after=(%v,%v)", gBefore, tBefore, gAfter, tAfter)
 				}
-				gMissing, _ := continuity(stmtsMissingLeapDay)
+				gMissing, _, _ := statementChains(orderStatements(stmtsMissingLeapDay), nil, nil)
 				if len(gMissing) != 1 || gMissing[0].DiffMinor != 0 || !gMissing[0].AfterDate.Equal(feb28) || !gMissing[0].BeforeDate.Equal(mar1) {
 					inner.Fatalf("missing leap day 2000-02-29 not detected as gap: %+v", gMissing)
 				}
