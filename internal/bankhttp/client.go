@@ -403,7 +403,14 @@ func (c *Client) do(ctx context.Context, req Request, rule Rule) (*Response, err
 			if c.sleep(ctx, backoff(nNet)) != nil {
 				return nil, ne
 			}
-			c.retried(ctx, rule.Path, string(cat))
+			reason := string(cat)
+			switch cat {
+			case CategoryTimeout:
+				reason = semconv.RetryReasonTimeout
+			case CategoryNetwork:
+				reason = semconv.RetryReasonNetwork
+			}
+			c.retried(ctx, rule.Path, reason)
 			nNet++
 			continue
 		}
