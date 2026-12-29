@@ -266,6 +266,35 @@ func FetchCompleted(ctx context.Context, q DBTX, fetchID int64) (bool, error) {
 	return ok, nil
 }
 
+// TransactionFetchIncomplete reports whether a balance reading lacks a completed listing. A
+// period fetch must itself have completed. A period-less reading (such as a backfill or TrueLayer
+// balance) looks at the transaction fetches of its own run and account instead. Both the fetch and
+// its completion must precede the reading so replay does not use evidence the live check lacked.
+func TransactionFetchIncomplete(ctx context.Context, q DBTX, balanceFetch Fetch, accountKey string, beforeSeq int64) (bool, error) {
+	periodFetchID := int64(0)
+	if balanceFetch.PeriodStart != nil && balanceFetch.PeriodEnd != nil {
+		periodFetchID = balanceFetch.ID
+	} else if balanceFetch.Kind == "meta" {
+		// Capture loads group separate directories into one run, so its period-less balance
+		// cannot be linked to transaction fetches by run and account alone.
+		return false, nil
+	}
+	// A full-history run must reach the start of the balance fetch. In old raw history a range
+	// skipped after the deadline has no fetch row at all, including when none could be started.
+	var incomplete bool
+	err := q.QueryRow(ctx, `SELECT coalesce(bool_or(c.seq IS NULL), false)
+		OR ($6 AND coalesce(max(f.period_end) < $7, true))
+		FROM raw.fetch f LEFT JOIN raw.fetch_complete c ON c.fetch_id = f.id AND c.seq < $4
+		WHERE f.run_id = $1 AND f.source = $2 AND f.account_key = $3 AND f.id < $4
+		AND f.period_start IS NOT NULL AND f.period_end IS NOT NULL
+		AND ($5::bigint = 0 OR f.id = $5)`, balanceFetch.RunID, balanceFetch.Source, accountKey, beforeSeq,
+		periodFetchID, balanceFetch.Kind == "backfill", balanceFetch.StartedAt).Scan(&incomplete)
+	if err != nil {
+		return false, fmt.Errorf("store: check transaction fetch completion: %w", err)
+	}
+	return incomplete, nil
+}
+
 // APIResponsesForFetch returns every response of a fetch in seq order, bodies included.
 func APIResponsesForFetch(ctx context.Context, q DBTX, fetchID int64) ([]APIResponse, error) {
 	rows, err := q.Query(ctx, `SELECT `+apiResponseColumns+` FROM raw.api_response WHERE fetch_id = $1 ORDER BY seq`, fetchID)

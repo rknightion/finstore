@@ -226,6 +226,43 @@ func TestTimestampGroupLargerThanAPageLeavesTheRangeUnfinishedWithoutAFetchCompl
 	}
 	// Nothing the bank still holds was marked disappeared.
 	h.requireAllLive("acc_test_1", rows[150:])
+	if n := h.fake.Count(pathBalance); n != 2 {
+		t.Fatalf("the incomplete first backfill made %d balance reads, want 2", n)
+	}
+	check := func(phase string) {
+		t.Helper()
+		r := h.reconciliation("acc_test_1")
+		if r.LastCheckAt != nil || r.LastPassAt != nil || r.LastDiffMinor != nil || r.LastCheckOK != nil {
+			t.Errorf("%s: incomplete first backfill did not stay not checked", phase)
+		}
+	}
+	check("live")
+	h.renormalise()
+	check("replay")
+}
+
+func TestFirstBackfillThatRunsOutOfTimeBeforeFetchingStaysNotChecked(t *testing.T) {
+	t.Parallel()
+	// The approval poll's first pause outlasts this worker's transaction window.
+	h := newHarness(t, nil, func(o *Options) { o.Window = time.Second })
+	now := h.fake.Now()
+	const account = "acc_test_1"
+	h.fake.AddAccount(monzotest.Account{ID: account, Type: "uk_retail", Created: now.AddDate(0, -1, 0)})
+	h.fake.GenerateTransactions(account, 1, now.Add(-24*time.Hour), now, 1)
+	h.connect(nil)
+	if pages, balances := h.fake.Count(pathTransactions), h.fake.Count(pathBalance); pages != 0 || balances != 2 {
+		t.Fatalf("the expired window got %d transaction pages and %d balance reads, want 0 and 2", pages, balances)
+	}
+	check := func(phase string) {
+		t.Helper()
+		r := h.reconciliation(account)
+		if r.LastCheckAt != nil || r.LastPassAt != nil || r.LastDiffMinor != nil || r.LastCheckOK != nil {
+			t.Errorf("%s: expired first backfill did not stay not checked", phase)
+		}
+	}
+	check("live")
+	h.renormalise()
+	check("replay")
 }
 
 // A range that was left at an id cursor is resumed from that id, and the rows the bank skips by
