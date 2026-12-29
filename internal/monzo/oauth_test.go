@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -155,6 +156,78 @@ func TestRejectedRefreshMarksTheConsentLost(t *testing.T) {
 			}
 			if got := *run.ErrorCategory; got != "consent_lost" {
 				t.Errorf("run error category = %q, want consent_lost", got)
+			}
+		})
+	}
+}
+
+func TestRejectedRefreshStopsMonzoReads(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, kind, advanceOn string
+		transientFirst        bool
+		wantPaths             []string
+	}{
+		{
+			name: "scheduled transactions after a partial opening balance", kind: KindHourly, advanceOn: pathAccounts,
+			transientFirst: true, wantPaths: []string{pathAccounts, tokenPath, tokenPath},
+		},
+		{
+			name: "backfill opening balance", kind: kindBackfill, advanceOn: pathAccounts,
+			wantPaths: []string{pathAccounts, tokenPath},
+		},
+		{
+			name: "backfill range", kind: kindBackfill, advanceOn: pathBalance,
+			wantPaths: []string{pathAccounts, pathBalance, tokenPath},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Leave the worker's backfill deadline open while moving the clock near token expiry.
+			h := connected(t, func(o *Options) { o.Window = 8 * time.Hour; o.Concurrency = 1 })
+			advance := h.token().ExpiresAt.Sub(h.fake.Now()) - 40*time.Minute
+			var advanceOnce, rejectOnce sync.Once
+			if tc.transientFirst {
+				h.fake.FailNextToken(http.StatusServiceUnavailable)
+			} else {
+				h.fake.FailNextToken(http.StatusBadRequest)
+			}
+			h.mu.Lock()
+			h.around = func(w http.ResponseWriter, r *http.Request, serve http.Handler) {
+				if r.URL.Path == tc.advanceOn {
+					advanceOnce.Do(func() { h.fake.Advance(advance) })
+				}
+				serve.ServeHTTP(w, r)
+				if tc.transientFirst && r.URL.Path == tokenPath {
+					rejectOnce.Do(func() { h.fake.FailNextToken(http.StatusBadRequest) })
+				}
+			}
+			h.mu.Unlock()
+
+			ctx := context.Background()
+			before := len(h.fake.Requests())
+			var err error
+			if tc.kind == kindBackfill {
+				err = h.w.runBackfill(ctx, h.consent().ID)
+			} else {
+				err = h.w.RunScheduled(ctx, tc.kind)
+			}
+			if !errors.Is(err, ErrConsentLost) {
+				t.Errorf("run error = %v, want ErrConsentLost", err)
+			}
+			var paths []string
+			for _, req := range h.fake.Requests()[before:] {
+				paths = append(paths, req.Path)
+			}
+			if !slices.Equal(paths, tc.wantPaths) {
+				t.Errorf("requests = %v, want %v with none after the rejection", paths, tc.wantPaths)
+			}
+			if c := h.consent(); c.State != store.ConsentLost || c.EndReason == nil || *c.EndReason != string(consent.ReasonRefreshRejected) {
+				t.Errorf("consent = %s %v, want lost refresh_rejected", c.State, c.EndReason)
+			}
+			run := h.lastRun(tc.kind)
+			if run.Outcome == nil || *run.Outcome != outcomeFailed || run.ErrorCategory == nil || *run.ErrorCategory != "consent_lost" {
+				t.Errorf("run = outcome %v category %v, want failed consent_lost", run.Outcome, run.ErrorCategory)
 			}
 		})
 	}
