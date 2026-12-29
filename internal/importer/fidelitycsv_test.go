@@ -314,8 +314,6 @@ func TestFidelityTransactionsRejectsTheWholeFile(t *testing.T) {
 	}
 }
 
-// A row dated or completed oddly is fine when it is on the documented shape: a row with no
-// completion date has no settle date, and an unpriced security row has no price.
 func TestFidelityDecimalPrecision(t *testing.T) {
 	const decimal = "1234567890123.1234567890"
 	tx := fidTxResult(t, fidTx(fidSec("Buy", fidFund, fidAcct, "1.00", decimal, decimal, "BUY00001")))
@@ -330,6 +328,8 @@ func TestFidelityDecimalPrecision(t *testing.T) {
 	}
 }
 
+// A row dated or completed oddly is fine when it is on the documented shape: a row with no
+// completion date has no settle date, and an unpriced security row has no price.
 func TestFidelityTransactionsOptionalColumns(t *testing.T) {
 	res := fidTxResult(t, fidTx(
 		fidRow("05 Mar 2030", "", "Buy", fidFund, fidSIPP, fidAcct, "", "1.00", "1", "", "OPT00001", "Completed")))
