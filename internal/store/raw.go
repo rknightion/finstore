@@ -24,11 +24,17 @@ const (
 	RawOperatorEntry RawKind = "operator_entry"
 )
 
+// Fetch kinds for transaction pages and other responses in a capture directory.
+const (
+	FetchKindCapture     = "capture"
+	FetchKindCaptureMeta = "capture_meta"
+)
+
 // Fetch is a raw.fetch row: one fetch from a source, written when it starts.
 type Fetch struct {
 	ID          int64 // from raw.seq; ignored on insert
 	Source      string
-	Kind        string     // backfill | hourly | nightly | capture | meta
+	Kind        string     // backfill | hourly | nightly | capture | capture_meta | meta
 	AccountKey  *string    // the source's account id; nil for an account-list fetch
 	PeriodStart *time.Time // the period asked for; nil when the fetch has none
 	PeriodEnd   *time.Time
@@ -275,8 +281,8 @@ func TransactionFetchIncomplete(ctx context.Context, q DBTX, balanceFetch Fetch,
 	if balanceFetch.PeriodStart != nil && balanceFetch.PeriodEnd != nil {
 		periodFetchID = balanceFetch.ID
 	} else if balanceFetch.Kind == "meta" {
-		// Capture loads group separate directories into one run, so its period-less balance
-		// cannot be linked to transaction fetches by run and account alone.
+		// Legacy capture loads shared a run across directories, so their balances cannot be
+		// linked to listings by run and account alone. New loads use capture_meta instead.
 		return false, nil
 	}
 	// A full-history run must reach the start of the balance fetch. In old raw history a range
@@ -306,6 +312,48 @@ func APIResponsesForFetch(ctx context.Context, q DBTX, fetchID int64) ([]APIResp
 		return nil, fmt.Errorf("store: responses for fetch: %w", err)
 	}
 	return out, nil
+}
+
+// CaptureBalancesAfterFetch returns successful balance responses of the same capture directory
+// and account that were recorded after the fetch began but before beforeSeq.
+func CaptureBalancesAfterFetch(ctx context.Context, q DBTX, fetch Fetch, beforeSeq int64) ([]APIResponse, error) {
+	rows, err := q.Query(ctx, `SELECT `+prefixed("r.", apiResponseColumnList)+`
+		FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
+		WHERE f.run_id = $1 AND f.source = $2 AND f.account_key = $3 AND f.kind = $4
+		  AND r.source = $2 AND r.endpoint = '/balance' AND r.status BETWEEN 200 AND 299
+		  AND r.seq > $5 AND r.seq < $6
+		ORDER BY r.seq`, fetch.RunID, fetch.Source, fetch.AccountKey, FetchKindCaptureMeta, fetch.ID, beforeSeq)
+	if err != nil {
+		return nil, fmt.Errorf("store: look up held capture balances: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, scanAPIResponse)
+	if err != nil {
+		return nil, fmt.Errorf("store: look up held capture balances: %w", err)
+	}
+	return out, nil
+}
+
+// CaptureBalanceHasInterveningTransactions reports whether the account's transaction set could
+// have changed between a held balance and its late check. Completions in the balance's own run
+// are part of that capture's evidence, not a change from another listing. Both bounds are exclusive
+// so a replay sees only evidence that was available when the late check became possible.
+func CaptureBalanceHasInterveningTransactions(ctx context.Context, q DBTX, balanceFetch Fetch, balanceSeq, completionSeq int64) (bool, error) {
+	var found bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
+		WHERE r.source = $1 AND (f.account_key = $2 OR f.account_key IS NULL)
+		  AND r.seq > $4 AND r.seq < $5
+		  AND r.endpoint = '/transactions' AND r.status BETWEEN 200 AND 299
+		UNION ALL
+		SELECT 1 FROM raw.fetch_complete c JOIN raw.fetch f ON f.id = c.fetch_id
+		WHERE f.source = $1 AND f.account_key = $2 AND f.run_id <> $3
+		  AND f.period_start IS NOT NULL AND f.period_end IS NOT NULL
+		  AND c.seq > $4 AND c.seq < $5
+	)`, balanceFetch.Source, balanceFetch.AccountKey, balanceFetch.RunID, balanceSeq, completionSeq).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("store: check for transactions after a held capture balance: %w", err)
+	}
+	return found, nil
 }
 
 // PreviousResponseInRun returns the latest 2xx response before beforeSeq for endpoint whose fetch

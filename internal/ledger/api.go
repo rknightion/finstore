@@ -660,7 +660,61 @@ func (a *applier) fetchComplete(ctx context.Context, fc *store.FetchComplete) er
 		delta += s.EffectiveAmount()
 		a.stats.Returned++
 	}
-	return a.addToSum(ctx, acc.ID, delta)
+	if err := a.addToSum(ctx, acc.ID, delta); err != nil {
+		return err
+	}
+	if fetch.Kind == store.FetchKindCapture {
+		return a.checkHeldCaptureBalances(ctx, n, fetch, acc)
+	}
+	return nil
+}
+
+// checkHeldCaptureBalances revisits checks, not snapshots, when completion arrives after a
+// capture's original readings. At this raw row every listing of the account in the directory must
+// be complete. Do not use the current sum if other transaction evidence has arrived since the
+// reading, or displace a more recent check.
+func (a *applier) checkHeldCaptureBalances(ctx context.Context, n SourceNormaliser, fetch store.Fetch, acc store.Account) error {
+	responses, err := store.CaptureBalancesAfterFetch(ctx, a.q, fetch, a.row.Seq)
+	if err != nil || len(responses) == 0 {
+		return err
+	}
+	balanceFetch, err := store.GetFetch(ctx, a.q, responses[0].FetchID)
+	if err != nil {
+		return err
+	}
+	// Include this completion but not any later rows, both live and on replay.
+	incomplete, err := store.TransactionFetchIncomplete(ctx, a.q, balanceFetch, acc.SourceKey, a.row.Seq+1)
+	if err != nil || incomplete {
+		return err
+	}
+	rec, err := a.core.GetReconciliation(ctx, acc.ID)
+	if err != nil {
+		return err
+	}
+	for _, r := range responses {
+		if rec.LastCheckAt != nil && !r.FetchedAt.After(*rec.LastCheckAt) {
+			continue
+		}
+		intervening, err := store.CaptureBalanceHasInterveningTransactions(ctx, a.q, balanceFetch, r.Seq, a.row.Seq)
+		if err != nil {
+			return err
+		}
+		if intervening {
+			continue
+		}
+		res, err := a.l.normalise(n, r)
+		if err != nil {
+			continue // a reading the projection could not use originally still cannot be checked
+		}
+		for _, b := range res.Balances {
+			if b.AccountSourceKey == acc.SourceKey {
+				if err := a.absoluteCheck(ctx, n, balanceFetch, &r, acc, b); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // runningBalanceCheck reconciles an account whose method is running_balance against a balance

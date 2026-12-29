@@ -4,7 +4,8 @@
 // HTTP response), bodies/ (the exact response bytes) and run.json (which fetches finished). Load
 // validates every directory before it writes anything, then writes the responses with their
 // original fetch times in an order that lets the balance check see the complete transaction set:
-// account lists, then transaction pages grouped into fetches, then everything else.
+// account lists, then transaction pages grouped into fetches, then everything else. Each directory
+// has its own run, so balance readings and fetch completion are matched within that directory.
 //
 // Nothing from an index or a body reaches an error message: errors name the directory, the line
 // and the kind of problem only.
@@ -38,10 +39,8 @@ import (
 )
 
 const (
-	sourceMonzo  = "monzo"
-	fetchCapture = "capture"
-	fetchMeta    = "meta"
-	runKind      = "capture"
+	sourceMonzo = "monzo"
+	runKind     = "capture"
 
 	endpointAccounts     = "/accounts"
 	endpointTransactions = "/transactions"
@@ -185,10 +184,17 @@ func endBatch(span trace.Span, count int, err error) {
 
 // write stores every response in the order the balance check needs.
 func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, complete map[fetchKey]bool, now func() time.Time, res *Result) error {
+	// A run ties each account's balances to its transaction fetches in the same directory.
+	type directoryRun struct {
+		id     int64
+		result Result
+	}
+	runs := make([]directoryRun, res.Directories)
 	var accounts, others []*response
 	groups := make(map[fetchKey]*fetchGroup)
 	var order []*fetchGroup
 	for _, r := range all {
+		runs[r.dir].result.ResponsesRead++
 		switch {
 		case r.endpoint == endpointAccounts:
 			accounts = append(accounts, r)
@@ -229,9 +235,13 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 		}
 	}
 
-	runID, err := store.StartRun(ctx, q, sourceMonzo, runKind, now())
-	if err != nil {
-		return err
+	startedAt := now()
+	for i := range runs {
+		id, err := store.StartRun(ctx, q, sourceMonzo, runKind, startedAt)
+		if err != nil {
+			return err
+		}
+		runs[i].id = id
 	}
 	// One meta fetch per directory for responses that name no account, and one per directory and
 	// account for those that do.
@@ -241,18 +251,19 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 	}
 	metaFetch := make(map[metaKey]int64)
 	storeMeta := func(r *response) error {
+		run := &runs[r.dir]
 		skip, err := exists(ctx, q, r)
 		if err != nil {
 			return err
 		}
 		if skip {
-			res.ResponsesSkipped++
+			run.result.ResponsesSkipped++
 			return nil
 		}
 		k := metaKey{r.dir, r.account}
 		id, ok := metaFetch[k]
 		if !ok {
-			f := store.Fetch{Source: sourceMonzo, Kind: fetchMeta, RunID: runID, StartedAt: metaStart[r.dir]}
+			f := store.Fetch{Source: sourceMonzo, Kind: store.FetchKindCaptureMeta, RunID: run.id, StartedAt: metaStart[r.dir]}
 			if r.account != "" {
 				f.AccountKey = &r.account
 			}
@@ -262,7 +273,7 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			}
 			metaFetch[k] = id
 		}
-		return insert(ctx, q, id, r, res)
+		return insert(ctx, q, id, r, &run.result)
 	}
 
 	for _, r := range accounts {
@@ -272,7 +283,8 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 	}
 	for _, g := range order {
 		fctx, span := tr.Start(ctx, semconv.SpanCaptureFetch, trace.WithSpanKind(trace.SpanKindInternal))
-		err := writeFetch(fctx, q, runID, g, res)
+		run := &runs[g.key.dir]
+		err := writeFetch(fctx, q, run.id, g, &run.result)
 		endBatch(span, len(g.pages), err)
 		if err != nil {
 			return err
@@ -283,9 +295,19 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			return err
 		}
 	}
-	return store.FinishRun(ctx, q, runID, store.RunResult{
-		FinishedAt: now(), Outcome: "ok", Requests: res.ResponsesRead, RowsSeen: res.ResponsesLoaded,
-	})
+	finishedAt := now()
+	for _, run := range runs {
+		r := run.result
+		if err := store.FinishRun(ctx, q, run.id, store.RunResult{
+			FinishedAt: finishedAt, Outcome: "ok", Requests: r.ResponsesRead, RowsSeen: r.ResponsesLoaded,
+		}); err != nil {
+			return err
+		}
+		res.ResponsesLoaded += r.ResponsesLoaded
+		res.ResponsesSkipped += r.ResponsesSkipped
+		res.FetchesCompleted += r.FetchesCompleted
+	}
+	return nil
 }
 
 // writeFetch stores one transactions fetch and, when the capture finished it, its completion row
@@ -322,7 +344,7 @@ func writeFetch(ctx context.Context, q store.DBTX, runID int64, g *fetchGroup, r
 	}
 	account := first.account
 	fetchID, err := store.InsertFetch(ctx, q, store.Fetch{
-		Source: sourceMonzo, Kind: fetchCapture, AccountKey: &account,
+		Source: sourceMonzo, Kind: store.FetchKindCapture, AccountKey: &account,
 		PeriodStart: &first.since, PeriodEnd: &first.before, RunID: runID, StartedAt: first.fetchedAt,
 	})
 	if err != nil {
@@ -377,7 +399,7 @@ func completeHeldFetch(ctx context.Context, q store.DBTX, g *fetchGroup, res *Re
 		if err != nil {
 			return false, err
 		}
-		if n != len(g.pages) || f.Kind != fetchCapture || f.AccountKey == nil || *f.AccountKey != first.account ||
+		if n != len(g.pages) || f.Kind != store.FetchKindCapture || f.AccountKey == nil || *f.AccountKey != first.account ||
 			f.PeriodStart == nil || !f.PeriodStart.Equal(first.since) || f.PeriodEnd == nil || !f.PeriodEnd.Equal(first.before) {
 			continue
 		}

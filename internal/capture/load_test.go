@@ -13,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/rknightion/finstore/internal/capture"
 	"github.com/rknightion/finstore/internal/ledger"
+	"github.com/rknightion/finstore/internal/monzo"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -228,7 +231,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 	// fetch per directory for those that name no account (2) plus one per directory and account
 	// for those that do (acc_one and acc_two in dirA, acc_one in dirB).
 	c := count(t, st.DB())
-	if c.fetches != 9 || c.responses != total || c.completions != 3 {
+	if c.fetches != 9 || c.responses != total || c.completions != 3 || c.runs != 2 {
 		t.Fatalf("counts = %+v", c)
 	}
 
@@ -243,6 +246,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			fetches[row.Fetch.ID] = *row.Fetch
 		}
 	}
+	runCounts := map[int64]int{}
 	for _, e := range append(append([]entry{}, esA...), esB...) {
 		got, ok := byKey[fmt.Sprintf("%s|%d", e.endpoint, e.at.UnixNano())]
 		if !ok {
@@ -261,6 +265,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			t.Fatalf("params of %s differ: %s", e.endpoint, got.Params)
 		}
 		f := fetches[got.FetchID]
+		runCounts[f.RunID]++
 		if e.endpoint == "/transactions" {
 			if f.Kind != "capture" || f.AccountKey == nil || f.PeriodStart == nil || !f.PeriodStart.Equal(mustTime(t, e.since)) ||
 				!f.PeriodEnd.Equal(mustTime(t, e.before)) || f.RunID == 0 {
@@ -275,7 +280,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			if f.AccountKey != nil {
 				got = *f.AccountKey
 			}
-			if f.Kind != "meta" || got != named || f.PeriodStart != nil || f.PeriodEnd != nil || f.RunID == 0 {
+			if f.Kind != "capture_meta" || got != named || f.PeriodStart != nil || f.PeriodEnd != nil || f.RunID == 0 {
 				t.Fatalf("%s response is under fetch %+v, want a meta fetch naming account %q with no period", e.endpoint, f, named)
 			}
 		}
@@ -296,17 +301,74 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 		t.Fatalf("fetches with two pages = %d, want 2", twoPage)
 	}
 
-	run, err := store.GetRun(context.Background(), st.DB(), fetchRun(fetches))
-	if err != nil || run.Source != "monzo" || run.Kind != "capture" || run.Outcome == nil || *run.Outcome != "ok" {
-		t.Fatalf("run = %+v, %v", run, err)
+	if len(runCounts) != 2 {
+		t.Fatalf("responses belong to %d runs, want 2", len(runCounts))
+	}
+	for id, n := range runCounts {
+		run, err := store.GetRun(context.Background(), st.DB(), id)
+		if err != nil || run.Source != "monzo" || run.Kind != "capture" || run.Outcome == nil || *run.Outcome != "ok" ||
+			run.Requests != n || run.RowsSeen != n {
+			t.Fatalf("run = %+v, %v; want %d requests and loaded rows", run, err, n)
+		}
 	}
 }
 
-func fetchRun(fs map[int64]store.Fetch) int64 {
-	for _, f := range fs {
-		return f.RunID
+func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		incompleteFirst bool
+	}{
+		{"complete_first", false},
+		{"incomplete_first", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newStore(t)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			complete := writeDir(t, []entry{
+				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+				meta("/balance", params, 200, at(1), `{"balance":100}`),
+				txPage(account, y24s, y24b, at(2), `{"transactions":[{"id":"tx_made_up","amount":100,"created":"2024-01-02T10:00:00Z","settled":"2024-01-02T10:00:00Z"}]}`),
+				meta("/balance", params, 200, at(3), `{"balance":100}`),
+			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}})
+			incomplete := writeDir(t, []entry{
+				meta("/balance", params, 200, at(4), `{"balance":125}`),
+				txPage(account, y24s, y24b, at(5), `{"transactions":[]}`),
+				meta("/balance", params, 200, at(6), `{"balance":125}`),
+			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}})
+			dirs := []string{complete, incomplete}
+			if tc.incompleteFirst {
+				dirs[0], dirs[1] = dirs[1], dirs[0]
+			}
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			if _, err := loadAll(t, st, proj, dirs...); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := context.Background()
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := ledger.AccountID("monzo", account)
+			snap, err := core.LatestBalanceSnapshot(ctx, id)
+			if err != nil || snap.BalanceMinor != 125 || snap.At == nil || !snap.At.Equal(at(6)) {
+				t.Fatalf("the incomplete capture's closing balance was not retained: %+v, %v", snap, err)
+			}
+			rec, err := core.GetReconciliation(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(3)) {
+				t.Errorf("last balance check = %v, want the complete capture's closing balance at %v", rec.LastCheckAt, at(3))
+			}
+			if rec.LastCheckOK == nil || !*rec.LastCheckOK {
+				t.Error("the complete capture's passing balance check was not preserved")
+			}
+		})
 	}
-	return 0
 }
 
 func mustTime(t *testing.T, s string) time.Time {
@@ -657,6 +719,117 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 	}
 }
 
+func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
+	t.Parallel()
+	checkHeldBalanceAfterCompletion(t, false)
+}
+
+func TestLoadDoesNotCheckHeldBalancesAgainstLaterTransactions(t *testing.T) {
+	t.Parallel()
+	checkHeldBalanceAfterCompletion(t, true)
+}
+
+func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
+	t.Helper()
+	ctx := context.Background()
+	super := testpg.Migrated(t, ledger.NormaliserRev)
+	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	owner, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	core, err := store.NewCore(st.DB(), store.SchemaCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const account = "acc_made_up"
+	params := map[string]any{"account_id": account}
+	id := ledger.AccountID("monzo", account)
+	proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+	entries := []entry{
+		meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+		meta("/balance", params, 200, at(1), `{"balance":100}`),
+		txPage(account, y24s, y24b, at(2), `{"transactions":[{"id":"tx_made_up","amount":100,"created":"2024-01-02T10:00:00Z","settled":"2024-01-02T10:00:00Z"}]}`),
+		txPage(account, y25s, y25b, at(3), `{"transactions":[]}`),
+		meta("/balance", params, 200, at(4), `{"balance":100}`),
+	}
+	ranges := []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}, {Account: account, Since: y25s, Before: y25b, Pages: 1}}
+	dir := writeDir(t, entries, ranges)
+	load := func() capture.Result {
+		t.Helper()
+		res, err := loadAll(t, st, proj, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	wantSum := int64(100)
+	assertCheck := func(stage string, checked bool) {
+		t.Helper()
+		rec, err := core.GetReconciliation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.RunningSumMinor != wantSum {
+			t.Errorf("%s: running sum = %d, want %d", stage, rec.RunningSumMinor, wantSum)
+		}
+		if checked {
+			if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+				t.Errorf("%s: held closing balance was not checked after the last listing completed", stage)
+			}
+		} else if rec.LastCheckAt != nil || rec.LastDiffMinor != nil {
+			if rec.LastDiffMinor != nil {
+				t.Logf("%s: recorded difference = %d", stage, *rec.LastDiffMinor)
+			}
+			t.Errorf("%s: held closing balance should remain unchecked", stage)
+		}
+	}
+	if res := load(); res.ResponsesLoaded != len(entries) || res.FetchesCompleted != 0 {
+		t.Fatalf("first load: %+v", res)
+	}
+	assertCheck("first load", false)
+	if intervening {
+		later := writeDir(t, []entry{
+			txPage(account, y25b, "2027-01-01T00:00:00Z", at(6), `{"transactions":[{"id":"tx_later","amount":50,"created":"2026-01-02T10:00:00Z","settled":"2026-01-02T10:00:00Z"}]}`),
+		}, nil)
+		if _, err := loadAll(t, st, proj, later); err != nil {
+			t.Fatal(err)
+		}
+		wantSum = 150
+		assertCheck("intervening transaction", false)
+	}
+	original := count(t, st.DB())
+	for i := range ranges {
+		ranges[i].Complete = true
+		// Only the manifest changes; both balances and all pages are already stored.
+		dir = writeDir(t, entries, ranges)
+		if res := load(); res.ResponsesLoaded != 0 || res.ResponsesSkipped != len(entries) || res.FetchesCompleted != 1 {
+			t.Fatalf("completion %d: %+v, want only one new completion", i+1, res)
+		}
+		assertCheck("completion load", !intervening && i == len(ranges)-1)
+	}
+	if res := load(); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
+		t.Fatalf("repeated load: %+v, want no new raw rows", res)
+	}
+	if got := count(t, st.DB()); got.fetches != original.fetches || got.responses != original.responses || got.completions != 2 {
+		t.Fatalf("after the repeated load: %+v, want only two completions added to %+v", got, original)
+	}
+
+	if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := proj.Renormalise(ctx, conn, false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertCheck("replay", !intervening)
+}
+
 // When every page of a finished fetch is held but no single stored fetch holds exactly those
 // pages (they came from two earlier loads), the fetch is stored whole under a new fetch row and
 // completed there, as for a partly held one: a completion on either old fetch would speak for a
@@ -735,7 +908,7 @@ func TestLoadStoresATransactionsProbeAsAnOrdinaryResponse(t *testing.T) {
 		}
 	}
 	f, ok := fetches[probeFetch]
-	if !ok || f.Kind != "meta" || f.PeriodStart != nil || f.PeriodEnd != nil {
+	if !ok || f.Kind != "capture_meta" || f.PeriodStart != nil || f.PeriodEnd != nil {
 		t.Fatalf("the probe is under fetch %+v, want a meta fetch with no period", f)
 	}
 	if done, err := store.FetchCompleted(context.Background(), st.DB(), probeFetch); err != nil || done {
