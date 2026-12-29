@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/rknightion/finstore/internal/capture"
 	"github.com/rknightion/finstore/internal/ledger"
 	"github.com/rknightion/finstore/internal/monzo"
@@ -715,6 +717,90 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 		after.responses != before3.responses || after.completions != before3.completions {
 		t.Fatalf("a repeated load wrote %+v then %+v (%+v)", before3, after, res)
 	}
+}
+
+func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	super := testpg.Migrated(t, ledger.NormaliserRev)
+	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	owner, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.Close)
+	core, err := store.NewCore(st.DB(), store.SchemaCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const account = "acc_made_up"
+	params := map[string]any{"account_id": account}
+	id := ledger.AccountID("monzo", account)
+	proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+	entries := []entry{
+		meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+		meta("/balance", params, 200, at(1), `{"balance":100}`),
+		txPage(account, y24s, y24b, at(2), `{"transactions":[{"id":"tx_made_up","amount":100,"created":"2024-01-02T10:00:00Z","settled":"2024-01-02T10:00:00Z"}]}`),
+		txPage(account, y25s, y25b, at(3), `{"transactions":[]}`),
+		meta("/balance", params, 200, at(4), `{"balance":100}`),
+	}
+	ranges := []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}, {Account: account, Since: y25s, Before: y25b, Pages: 1}}
+	dir := writeDir(t, entries, ranges)
+	load := func() capture.Result {
+		t.Helper()
+		res, err := loadAll(t, st, proj, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	assertCheck := func(stage string, checked bool) {
+		t.Helper()
+		rec, err := core.GetReconciliation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if checked {
+			if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+				t.Errorf("%s: held closing balance was not checked after the last listing completed", stage)
+			}
+		} else if rec.LastCheckAt != nil {
+			t.Errorf("%s: balance checked before all listings completed", stage)
+		}
+	}
+	if res := load(); res.ResponsesLoaded != len(entries) || res.FetchesCompleted != 0 {
+		t.Fatalf("first load: %+v", res)
+	}
+	assertCheck("first load", false)
+	original := count(t, st.DB())
+	for i := range ranges {
+		ranges[i].Complete = true
+		// Only the manifest changes; both balances and all pages are already stored.
+		dir = writeDir(t, entries, ranges)
+		if res := load(); res.ResponsesLoaded != 0 || res.ResponsesSkipped != len(entries) || res.FetchesCompleted != 1 {
+			t.Fatalf("completion %d: %+v, want only one new completion", i+1, res)
+		}
+		assertCheck("completion load", i == len(ranges)-1)
+	}
+	if res := load(); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
+		t.Fatalf("repeated load: %+v, want no new raw rows", res)
+	}
+	if got := count(t, st.DB()); got.fetches != original.fetches || got.responses != original.responses || got.completions != 2 {
+		t.Fatalf("after the repeated load: %+v, want only two completions added to %+v", got, original)
+	}
+
+	if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := proj.Renormalise(ctx, conn, false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertCheck("replay", true)
 }
 
 // When every page of a finished fetch is held but no single stored fetch holds exactly those
