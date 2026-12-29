@@ -15,6 +15,7 @@ import (
 
 	"github.com/rknightion/finstore/internal/capture"
 	"github.com/rknightion/finstore/internal/ledger"
+	"github.com/rknightion/finstore/internal/monzo"
 	"github.com/rknightion/finstore/internal/store"
 	"github.com/rknightion/finstore/internal/testpg"
 )
@@ -299,6 +300,64 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 	run, err := store.GetRun(context.Background(), st.DB(), fetchRun(fetches))
 	if err != nil || run.Source != "monzo" || run.Kind != "capture" || run.Outcome == nil || *run.Outcome != "ok" {
 		t.Fatalf("run = %+v, %v", run, err)
+	}
+}
+
+func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		incompleteFirst bool
+	}{
+		{"complete_first", false},
+		{"incomplete_first", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			st := newStore(t)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			complete := writeDir(t, []entry{
+				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+				meta("/balance", params, 200, at(1), `{"balance":100}`),
+				txPage(account, y24s, y24b, at(2), `{"transactions":[{"id":"tx_made_up","amount":100,"created":"2024-01-02T10:00:00Z","settled":"2024-01-02T10:00:00Z"}]}`),
+				meta("/balance", params, 200, at(3), `{"balance":100}`),
+			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}})
+			incomplete := writeDir(t, []entry{
+				meta("/balance", params, 200, at(4), `{"balance":125}`),
+				txPage(account, y24s, y24b, at(5), `{"transactions":[]}`),
+				meta("/balance", params, 200, at(6), `{"balance":125}`),
+			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}})
+			dirs := []string{complete, incomplete}
+			if tc.incompleteFirst {
+				dirs[0], dirs[1] = dirs[1], dirs[0]
+			}
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			if _, err := loadAll(t, st, proj, dirs...); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := context.Background()
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := ledger.AccountID("monzo", account)
+			snap, err := core.LatestBalanceSnapshot(ctx, id)
+			if err != nil || snap.BalanceMinor != 125 || snap.At == nil || !snap.At.Equal(at(6)) {
+				t.Fatalf("the incomplete capture's closing balance was not retained: %+v, %v", snap, err)
+			}
+			rec, err := core.GetReconciliation(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(3)) {
+				t.Errorf("last balance check = %v, want the complete capture's closing balance at %v", rec.LastCheckAt, at(3))
+			}
+			if rec.LastCheckOK == nil || !*rec.LastCheckOK {
+				t.Error("the complete capture's passing balance check was not preserved")
+			}
+		})
 	}
 }
 
