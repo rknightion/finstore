@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -384,22 +385,43 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func TestReaderLeavesNoAdvisoryLockBehind(t *testing.T) {
-	r, c := openReader(t)
-	ctx := context.Background()
-	key := strconv.FormatInt(store.WriterLockKey, 10)
-	if _, err := r.Query(ctx, "SELECT pg_advisory_lock("+key+")", smallLimits); err != nil {
-		t.Fatalf("take the lock through the reader: %v", err)
+func TestReaderFunctionPrivileges(t *testing.T) {
+	r, _ := openReader(t)
+	for _, tt := range []struct {
+		name, filter string
+		count        int
+		writers      bool
+	}{
+		{"large objects", `p.proname IN ('lo_creat', 'lo_create', 'lo_from_bytea', 'lo_put',
+			'lo_unlink', 'lo_truncate', 'lo_truncate64', 'lowrite')`, 8, false},
+		{"advisory locks", `starts_with(p.proname, 'pg_advisory_') OR starts_with(p.proname, 'pg_try_advisory_')`, 21, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Inspect effective privileges, independent of the session's read-only setting.
+			const sql = `SELECT p.oid::regprocedure::text,
+				EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+					WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
+				has_function_privilege(p.oid, 'EXECUTE'),
+				has_function_privilege('finstore_agent', p.oid, 'EXECUTE'),
+				has_function_privilege('finstore_app', p.oid, 'EXECUTE'),
+				has_function_privilege('finstore_owner', p.oid, 'EXECUTE')
+				FROM pg_catalog.pg_proc p
+				WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (`
+			res, err := r.Query(t.Context(), sql+tt.filter+") ORDER BY 1", smallLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Truncated || len(res.Rows) != tt.count {
+				t.Fatalf("catalog returned %d functions (truncated %v), want %d", len(res.Rows), res.Truncated, tt.count)
+			}
+			want := []any{false, false, false, tt.writers, tt.writers}
+			for _, row := range res.Rows {
+				if !slices.Equal(row[1:], want) {
+					t.Errorf("%v: EXECUTE by PUBLIC, MCP, agent, app and owner = %v, want %v", row[0], row[1:], want)
+				}
+			}
+		})
 	}
-	// An app connection can take the writer lock: the reader's session, and its lock, ended with the call.
-	app := connect(t, c.app)
-	waitFor(t, "the writer lock being free", func() bool {
-		var got bool
-		if err := app.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", store.WriterLockKey).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	})
 }
 
 func TestReaderLeavesNoSessionStateBehind(t *testing.T) {
