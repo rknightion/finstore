@@ -215,6 +215,25 @@ func TestReaderTruncatesAtTheByteCap(t *testing.T) {
 	}
 }
 
+func TestReaderCountsCompactJSON(t *testing.T) {
+	r, _ := openReader(t)
+	for _, sql := range []string{
+		`SELECT '[ 0, 0, 0, 0, 0, 0 ]'::json`,
+		`SELECT '[0,0,0,0,0,0]'::jsonb`,
+	} {
+		// The compact row is 15 bytes, plus one separator. Both wire values are longer.
+		res, err := r.Query(t.Context(), sql, store.Limits{MaxRows: 1, MaxBytes: 16})
+		encoded, _ := json.Marshal(res.Rows)
+		if err != nil || res.Truncated || string(encoded) != `[[[0,0,0,0,0,0]]]` {
+			t.Errorf("%s: rows %s, truncated %v, %v", sql, encoded, res.Truncated, err)
+		}
+		res, err = r.Query(t.Context(), sql, store.Limits{MaxRows: 1, MaxBytes: 15})
+		if err != nil || !res.Truncated || len(res.Rows) != 0 {
+			t.Errorf("%s: want truncation below encoded size, got %+v, %v", sql, res, err)
+		}
+	}
+}
+
 func TestReaderMessageLimit(t *testing.T) {
 	r, _ := openReader(t)
 	ctx := t.Context()
