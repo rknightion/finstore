@@ -785,7 +785,8 @@ a null `account_slug`, and one with no `next_amount_minor` is listed with a null
 `amount_minor`, `currency`, `source` (`standing_order` or the series' evidence), `series_key`,
 `account_slug`.
 
-`agent.anomalies`: one row per flagged settled transaction:
+`agent.anomalies`: one row per flagged settled transaction. Spending checks only consider
+transactions with a negative amount:
 
 | `kind` | Rule |
 |---|---|
