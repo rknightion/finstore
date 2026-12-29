@@ -769,10 +769,11 @@ sign (negated for `spending` and `debt_repayment`) and nets any opposite-sign ov
 
 *   each standing order in `agent.standing_orders` with no `disappeared_at` whose account has not
     ended (or with a null `account_slug`), at `next_date` with `next_amount_minor` (or null when
-    `next_amount_minor` is null); these are the bank's own schedule;
+    `next_amount_minor` is null). Status `inactive` is excluded regardless of case; missing or
+    unrecognised statuses are kept;
 *   each `active`, `due` or `overdue` series at its `next_expected_date` with its
     `typical_amount_minor`, then at each later date its cadence gives within the window, except:
-    *   series with evidence `standing_order` where a live standing order row is on one of the series' accounts, which those rows cover (without one, for example with no Open Banking connection, the series is projected like any other);
+    *   series with evidence `standing_order` where a standing order shown in the same window is on one of the series' accounts, which those rows cover (without one, for example with no Open Banking connection, the series is projected like any other);
     *   ignored series.
 
     A standing order that Monzo's data does not mark with `series_id` (an Open Banking account's,
@@ -784,7 +785,8 @@ a null `account_slug`, and one with no `next_amount_minor` is listed with a null
 `amount_minor`, `currency`, `source` (`standing_order` or the series' evidence), `series_key`,
 `account_slug`.
 
-`agent.anomalies`: one row per flagged settled transaction:
+`agent.anomalies`: one row per flagged settled transaction. Spending checks only consider
+transactions with a negative amount:
 
 | `kind` | Rule |
 |---|---|
