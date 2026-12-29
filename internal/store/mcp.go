@@ -380,14 +380,42 @@ func readerQueryError(err error) error {
 func rawRowExceeds(rows pgx.Rows, budget int) bool {
 	fields := rows.FieldDescriptions()
 	for i, raw := range rows.RawValues() {
-		if fields[i].DataTypeOID != pgtype.ByteaOID {
+		switch fields[i].DataTypeOID {
+		case pgtype.ByteaOID:
+			continue
+		case pgtype.JSONOID, pgtype.JSONBOID:
+			// Marshal compacts JSON. Ignore whitespace outside strings without
+			// allocating a compact copy. The final check includes any JSON escaping.
+			budget = chargeCompactJSON(raw, budget)
+		default:
 			budget -= len(raw)
-			if budget < 0 {
-				return true
-			}
+		}
+		if budget < 0 {
+			return true
 		}
 	}
 	return false
+}
+
+func chargeCompactJSON(raw []byte, budget int) int {
+	quoted, escaped := false, false
+	for _, b := range raw {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && b == '\\':
+			escaped = true
+		case b == '"':
+			quoted = !quoted
+		case !quoted && (b == ' ' || b == '\t' || b == '\r' || b == '\n'):
+			continue
+		}
+		budget--
+		if budget < 0 {
+			break
+		}
+	}
+	return budget
 }
 
 // infinityText is "infinity" or "-infinity" for a date or timestamp that is one.
