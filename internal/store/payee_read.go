@@ -281,12 +281,15 @@ func MergeChainReturns(ctx context.Context, q DBTX, key, target string) (bool, e
 		if g == own {
 			return true, nil
 		}
-		// The merge of any member of the group moves the whole group; the latest entry wins.
+		// Match agent.payee_keys: resolve name aliases before choosing the group's latest merge.
 		var next string
 		err = q.QueryRow(ctx, `SELECT a.into_key FROM core.payee_alias a
-			JOIN agent.payee_keys k ON k.payee_key = a.payee_key
+			JOIN agent.payee_keys k ON k.payee_key = CASE
+				WHEN a.payee_key LIKE 'n:%' AND a.name_sample IS NOT NULL
+				THEN coalesce('n:' || agent.normalise_payee_name(a.name_sample), a.payee_key)
+				ELSE a.payee_key END
 			WHERE k.group_id = $1 AND a.into_key IS NOT NULL
-			ORDER BY a.entry_seq DESC, a.payee_key LIMIT 1`, g).Scan(&next)
+			ORDER BY a.entry_seq DESC, k.payee_key LIMIT 1`, g).Scan(&next)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
