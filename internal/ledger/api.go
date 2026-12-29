@@ -40,10 +40,12 @@ const (
 // slugged lloyds-<type> and reconciled by running_balance.
 const SourceTrueLayerLloyds = "truelayer:ob-lloyds"
 
-// sourceTrueLayerPrefix begins the name of every TrueLayer source. A TrueLayer bank may hold a
-// shorter history than was asked for, so a completed transactions fetch of one proves its period
-// complete only from its earliest row.
+// sourceTrueLayerPrefix begins the name of every TrueLayer source.
 const sourceTrueLayerPrefix = "truelayer:"
+
+// trueLayerEmptyFetchDays caps the period an empty listing can prove complete. It matches the
+// default scheduled lookback, but is fixed for replay regardless of the worker's settings.
+const trueLayerEmptyFetchDays = 35
 
 // slugPrefix maps a source to the prefix of its accounts' slugs; any other source is its own.
 var slugPrefix = map[string]string{SourceTrueLayerLloyds: "lloyds"}
@@ -626,15 +628,21 @@ func (a *applier) fetchComplete(ctx context.Context, fc *store.FetchComplete) er
 			}
 		}
 	}
-	// The period the fetch proved complete: the one asked for, except that a source whose history
-	// may start later than asked proves it only from its earliest row, so a shorter history never
-	// marks older rows disappeared. A response with no rows covers what was asked.
-	start := *fetch.PeriodStart
-	if strings.HasPrefix(fetch.Source, sourceTrueLayerPrefix) && earliest != nil && earliest.After(start) {
-		start = *earliest
+	// TrueLayer can return less history than asked for. Only trust absence back to the earliest
+	// returned row, or the final scheduled window if the listing was empty.
+	start, end := *fetch.PeriodStart, *fetch.PeriodEnd
+	if strings.HasPrefix(fetch.Source, sourceTrueLayerPrefix) {
+		if len(present) == 0 {
+			cutoff := end.In(a.l.loc).AddDate(0, 0, -trueLayerEmptyFetchDays)
+			if cutoff.After(start) {
+				start = cutoff
+			}
+		} else if earliest != nil && earliest.After(start) {
+			start = *earliest
+		}
 	}
 	if err := a.core.PutFetchPeriod(ctx, store.FetchPeriod{FetchID: fc.FetchID, AccountID: acc.ID,
-		PeriodStart: start, PeriodEnd: *fetch.PeriodEnd}); err != nil {
+		PeriodStart: start, PeriodEnd: end}); err != nil {
 		return err
 	}
 	dr, err := a.core.SetDisappeared(ctx, fc.FetchID, present, fc.CompletedAt)

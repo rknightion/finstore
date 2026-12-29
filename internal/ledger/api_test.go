@@ -421,7 +421,7 @@ func TestCompletedPeriodIsRecordedAsInstantsAndAMidDayStartLeavesEarlierRowsAlon
 
 // For a source whose history may start later than asked (TrueLayer), the completed period starts
 // at the earliest row returned, so a shorter history on a later consent marks no older row
-// disappeared; a response with no rows covers the period asked for.
+// disappeared. An empty response proves at most the final 35 days of the requested period.
 func TestDateOnlySourcePeriodStartsAtItsEarliestRow(t *testing.T) {
 	t.Parallel()
 	e := lloydsEnv(t)
@@ -451,12 +451,19 @@ func TestDateOnlySourcePeriodStartsAtItsEarliestRow(t *testing.T) {
 		t.Fatalf("the older row disappeared: %+v", got)
 	}
 
-	// An empty account's response covers what was asked for.
-	empty := e.fetchAs(lloydsSource, 4, refA, asked)
-	e.respondAs(empty, lloydsSource, "/transactions", 200, body(fBody{}))
-	e.complete(empty)
-	e.catchUp()
-	if p, ok := e.fetchPeriod(empty); !ok || !p.PeriodStart.Equal(asked.start) {
-		t.Fatalf("empty period %+v", p)
+	for i, tc := range []struct{ start, want time.Time }{
+		{asked.start, date("2030-02-25")},        // A wide request is capped.
+		{date("2030-03-15"), date("2030-03-15")}, // A shorter request is not widened.
+	} {
+		empty := e.fetchAs(lloydsSource, int64(4+i), refA, &period{tc.start, asked.end})
+		e.respondAs(empty, lloydsSource, "/transactions", 200, body(fBody{}))
+		e.complete(empty)
+		e.catchUp()
+		if p, ok := e.fetchPeriod(empty); !ok || !p.PeriodStart.Equal(tc.want) || !p.PeriodEnd.Equal(asked.end) {
+			t.Errorf("empty period %+v (recorded %v), want [%v, %v)", p, ok, tc.want, asked.end)
+		}
+	}
+	if diffs := e.renormalise(true); len(diffs) != 0 {
+		t.Fatalf("rebuild changed the live projection: %+v", diffs)
 	}
 }
