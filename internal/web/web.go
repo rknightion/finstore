@@ -131,7 +131,7 @@ var continueTmpl = template.Must(template.New("continue").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <meta http-equiv="refresh" content="0; url={{.URL}}">
-<title>finstore</title>
+<title>Redirecting to bank - finstore</title>
 <style>{{.CSS}}</style>
 </head>
 <body>
@@ -149,7 +149,7 @@ var errorTmpl = template.Must(template.New("error").Parse(`<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>finstore</title>
+<title>{{.Title}} - finstore</title>
 <style>{{.CSS}}</style>
 </head>
 <body>
@@ -724,12 +724,18 @@ func (s *Server) statusFailed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderError(w http.ResponseWriter, status int, msg string) {
+	title := http.StatusText(status)
+	if title == "" {
+		title = "Error"
+	}
 	var buf bytes.Buffer
 	if err := errorTmpl.Execute(&buf, struct {
 		CSS     template.CSS
+		Title   string
 		Message string
 	}{
 		CSS:     template.CSS(statusCSS), // #nosec G203 -- an embedded file, not input
+		Title:   title,
 		Message: msg,
 	}); err != nil {
 		http.Error(w, msg, status)
