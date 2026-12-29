@@ -47,8 +47,7 @@ func PayeeList(ctx context.Context, e Env, query string, limit int) int {
 }
 
 // PayeeShow prints one payee: its keys, name variants, the rules that name its keys with their
-// status, and its recurring series when the recurring payments view exists. The key may be any
-// key of the payee.
+// status, and its recurring series. The key may be any key of the payee.
 func PayeeShow(ctx context.Context, e Env, key string) int {
 	return e.withTelemetry(ctx, "payee show", func(ctx context.Context, t cliTelemetry) int {
 		if err := e.Cfg.Require("payee"); err != nil {
@@ -96,12 +95,9 @@ func PayeeShow(ctx context.Context, e Env, key string) int {
 			}
 			_, _ = fmt.Fprintf(out, "  %s %s %s (%s, entered %s)\n", r.RuleTable, r.Key, r.Detail, status, r.EnteredAt.UTC().Format("2006-01-02"))
 		}
-		switch {
-		case !d.SeriesKnown:
-			_, _ = fmt.Fprintln(out, "series: not available (the recurring payments view does not exist yet)")
-		case len(d.Series) == 0:
+		if len(d.Series) == 0 {
 			_, _ = fmt.Fprintln(out, "series: none")
-		default:
+		} else {
 			_, _ = fmt.Fprintln(out, "series:")
 			for _, s := range d.Series {
 				typical := "-"
