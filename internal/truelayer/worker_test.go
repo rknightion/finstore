@@ -236,6 +236,38 @@ func TestShorterHistoryOnReconnectLeavesOlderRowsLive(t *testing.T) {
 	}
 }
 
+func TestEmptyWideReconnectLeavesOlderRowsLive(t *testing.T) {
+	t.Parallel()
+	now := date(2030, time.November, 1).Add(10 * time.Hour)
+	h := newHarness(t, truelayertest.WithClock(func() time.Time { return now }))
+	const account = "acc-joint"
+	h.fake.AddAccount(ConnLloyds, truelayertest.Account{ID: account, Type: "TRANSACTION", DisplayName: "Joint",
+		SortCode: "11-22-33", Number: "12345678"})
+	// The reconnect period ends at midnight on 3 November. Its last 35 London days start on
+	// 29 September, before the clocks go back.
+	old := h.fake.AddTransaction(ConnLloyds, account, truelayertest.Transaction{Date: date(2030, time.September, 28), Amount: 100})
+	recent := h.fake.AddTransaction(ConnLloyds, account, truelayertest.Transaction{Date: date(2030, time.September, 29), Amount: -50})
+	w := h.worker(ConnLloyds, nil)
+	h.connect(w)
+	requireRun(t, h.lastRun(Source(ConnLloyds)), KindConnect, outcomeOK, "")
+
+	h.fake.Advance(24 * time.Hour)
+	h.fake.SetHistoryStart(ConnLloyds, date(2030, time.November, 2))
+	h.connect(w)
+	requireRun(t, h.lastRun(Source(ConnLloyds)), KindConnect, outcomeOK, "")
+	if tx, ok := h.txn(old.NormalisedID); !ok || tx.DisappearedAt != nil {
+		t.Fatal("older transaction did not stay live after the empty reconnect")
+	}
+	if tx, ok := h.txn(recent.NormalisedID); !ok || tx.DisappearedAt == nil {
+		t.Fatal("transaction at the start of the 35-day window did not disappear")
+	}
+	ctx := context.Background()
+	acc := ledger.AccountID(Source(ConnLloyds), refJoint)
+	if rec, err := h.core().GetReconciliation(ctx, acc); err != nil || rec.RunningSumMinor != 100 {
+		t.Fatalf("running sum %d, want 100: %v", rec.RunningSumMinor, err)
+	}
+}
+
 // AC4: a 429 is one attempt, ends the run partial with rate_limited and leaves the consent active.
 func TestRateLimitedCallIsNotRetriedAndKeepsTheConsent(t *testing.T) {
 	h := newHarness(t)
