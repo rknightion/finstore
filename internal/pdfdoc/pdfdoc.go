@@ -78,10 +78,10 @@ func Read(data []byte) (texts []pdftext.Text, err error) {
 			texts, err = nil, ErrUnreadable
 		}
 	}()
-	return read(data)
+	return read(data, 1<<20, 64<<20)
 }
 
-func read(data []byte) ([]pdftext.Text, error) {
+func read(data []byte, mapLimit, mapBudget int64) ([]pdftext.Text, error) {
 	rd, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		// The library reports a wrong password, and refuses an encryption scheme it does not
