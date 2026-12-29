@@ -4,8 +4,9 @@
 // HTTP response), bodies/ (the exact response bytes) and run.json (which fetches finished). Load
 // validates every directory before it writes anything, then writes the responses with their
 // original fetch times in an order that lets the balance check see the complete transaction set:
-// account lists, then transaction pages grouped into fetches, then everything else. Each directory
-// has its own run, so balance readings and fetch completion are matched within that directory.
+// account lists first, then transaction pages grouped into fetches. Balances follow their own
+// listings but precede later partial listings. Each directory has its own run, so balance readings
+// and fetch completion are matched within that directory.
 //
 // Nothing from an index or a body reaches an error message: errors name the directory, the line
 // and the kind of problem only.
@@ -319,18 +320,43 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			}
 		}
 	}
-	for _, g := range order {
+	// Complete refetches can repair gaps before the balance check. A later partial
+	// listing cannot: record it after the reading so it neither changes the sum
+	// checked now nor escapes the intervening-transaction guard on late completion.
+	lastListing := make(map[metaKey]int)
+	for i, g := range order {
+		lastListing[metaKey{g.key.dir, g.key.account}] = i + 1
+	}
+	before := make([][]*response, len(order)+1)
+	for _, r := range others {
+		position := len(order)
+		if r.endpoint == "/balance" {
+			for i := lastListing[metaKey{r.dir, r.account}]; i < len(order); i++ {
+				g := order[i]
+				if !g.complete && g.key.account == r.account && g.pages[0].fetchedAt.After(r.fetchedAt) {
+					position = i
+					break
+				}
+			}
+		}
+		before[position] = append(before[position], r)
+	}
+	for i, responses := range before {
+		for _, r := range responses {
+			if err := storeMeta(r); err != nil {
+				return err
+			}
+		}
+		if i == len(order) {
+			break
+		}
+		g := order[i]
 		fctx, span := tr.Start(ctx, semconv.SpanCaptureFetch, trace.WithSpanKind(trace.SpanKindInternal))
 		run := &runs[g.key.dir]
 		balance := balances[metaKey{g.key.dir, g.key.account}]
 		err := writeFetch(fctx, q, run.id, g, balance, &run.result)
 		endBatch(span, len(g.pages), err)
 		if err != nil {
-			return err
-		}
-	}
-	for _, r := range others {
-		if err := storeMeta(r); err != nil {
 			return err
 		}
 	}
