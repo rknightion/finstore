@@ -1200,6 +1200,33 @@ func TestAnomalies(t *testing.T) {
 	}
 }
 
+func TestAnomaliesIgnoreNonDebitSpending(t *testing.T) {
+	r := newRecFix(t)
+	// Two same-day credits could be paired, and seven credits could put the following
+	// debit over the history threshold and give it a positive reference amount.
+	r.put(rs{name: "Credit Co", in: true, amts: flat(4000, 7), offs: []int{-55, -55, -45, -35, -25, -15, -5}})
+	for i := range 7 {
+		r.txnClass(r.key("Credit Co", i), "spending", false, int64(i+1))
+	}
+	for i, off := range []int{-53, -43, -33, -23, -13} {
+		r.tx(itx{acct: "cur", key: r.key("debit", i), date: r.at(off), amt: -4000, desc: "Credit Co"})
+	}
+	r.tx(itx{acct: "cur", key: "later-debit", date: r.at(-1), amt: -5000, desc: "Credit Co"})
+	// Even without an override, the default class for a zero-amount transaction is spending.
+	r.put(rs{name: "Zero Co", amts: flat(0, 2), offs: []int{-10, -10}})
+
+	if got := r.anomalies(); len(got) != 0 {
+		t.Errorf("non-debit spending caused anomalies: %+v", got)
+	}
+	p, truncated, err := r.reader().FinanceProfile(t.Context(), store.FinanceProfileParams{})
+	if err != nil || truncated {
+		t.Fatalf("FinanceProfile: %v, truncated = %t", err, truncated)
+	}
+	if len(p.Anomalies90d) != 0 {
+		t.Errorf("finance profile anomalies_90d = %+v, want none", p.Anomalies90d)
+	}
+}
+
 func TestInsightViewCommentsRecordTheParameters(t *testing.T) {
 	f := newInsightFixture(t)
 	want := map[string][]string{
