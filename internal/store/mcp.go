@@ -121,7 +121,7 @@ func OpenReader(ctx context.Context, url string, opts ...OpenOption) (*Reader, e
 	oc := newOpenConfig(opts)
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("store: open reader: %w", err)
+		return nil, &poolConfigError{cause: err}
 	}
 	// Set after parsing, so nothing in the URL (pool_max_conns) overrides them.
 	// pgx applies this with Frontend.SetMaxBodyLen. Allow a full 64 MiB bank response
