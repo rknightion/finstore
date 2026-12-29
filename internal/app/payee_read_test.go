@@ -272,6 +272,36 @@ func TestPayeeMergeRefusesLoopThroughRenormalisedAlias(t *testing.T) {
 	}
 }
 
+func TestPayeeMergeAtHopLimit(t *testing.T) {
+	r := newPayeeRig(t)
+	// These keys have no transactions. A rename makes the last key a known group without
+	// giving it an outgoing merge or enabling the same-payee shortcut.
+	const first, last = "n:chain step 0", "n:chain step 10"
+	r.mustRun(func(ctx context.Context, e Env) int { return PayeeRename(ctx, e, last, "Chain end") })
+	from := first
+	for i := 1; i <= 10; i++ {
+		into := fmt.Sprintf("n:chain step %d", i)
+		r.mustRun(func(ctx context.Context, e Env) int { return PayeeMerge(ctx, e, from, into) })
+		from = into
+	}
+
+	// Joining the same chain from outside does not make a loop.
+	before := r.entries()
+	r.mustRun(func(ctx context.Context, e Env) int { return PayeeMerge(ctx, e, "n:outside chain", first) })
+	if n := r.entries(); n != before+1 {
+		t.Fatalf("acyclic merge wrote %d entries, want 1", n-before)
+	}
+
+	before = r.entries()
+	code, out, stderr := r.run(func(ctx context.Context, e Env) int { return PayeeMerge(ctx, e, last, first) })
+	if code != ExitError || out != "" || !strings.Contains(stderr, "merge chain that returns to --key") {
+		t.Errorf("merge loop at hop ten was not refused: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if n := r.entries(); n != before {
+		t.Errorf("refused merge wrote %d entries", n-before)
+	}
+}
+
 // A payee_id can be a key no transaction has (the target of a merge), and a member key can have no
 // transaction of its own; both resolve to their payee when the payee has transactions.
 func TestPayeeResolvesKeysWithoutTransactionsOfTheirOwn(t *testing.T) {
