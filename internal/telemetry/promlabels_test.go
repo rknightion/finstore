@@ -193,7 +193,7 @@ func TestNoRecordedMetricAttributeCollidesWithPrometheusLabels(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m.SyncSucceeded(ctx, "monzo", now)
-	m.SyncRun(ctx, "monzo", "sync", "ok")
+	m.SyncRunWithCategory(ctx, "monzo", "sync", "ok", "")
 	m.SyncRunWithCategory(ctx, "monzo", "sync", "partial", "rate_limited")
 	m.LastRun(ctx, "monzo", "sync", true, now)
 	m.LastRateLimited(ctx, "monzo", now)
