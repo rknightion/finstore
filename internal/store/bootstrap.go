@@ -64,9 +64,10 @@ func WithMCPDriftReport(fn func(MCPDrift)) BootstrapOption {
 // roles (the owner and the app with the two passwords, and the NOLOGIN agent and MCP roles), sets
 // RoleMCP's settings, gives the owner CREATE on the database (which creating and renaming
 // core_next needs) and creates the five schemas owned by the owner. It revokes TEMPORARY on the
-// database from PUBLIC and from the app, agent and MCP roles, so only the owner holds it. Running it
-// again changes nothing but the two passwords: RoleMCP's login and password are left as EnableMCPLogin
-// set them, and settings RoleMCP changed for itself are reset (see WithMCPDriftReport).
+// database from PUBLIC and from the app, agent and MCP roles, so only the owner holds it. It also
+// sets the database's built-in function privileges. Running it again reapplies the grants and the
+// two passwords: RoleMCP's login and password are left as EnableMCPLogin set them, and settings
+// RoleMCP changed for itself are reset (see WithMCPDriftReport).
 //
 // Bootstrap must run before Migrate, whose grants name RoleMCP.
 func Bootstrap(ctx context.Context, superuserURL, ownerPassword, appPassword string, opts ...BootstrapOption) error {
@@ -140,6 +141,31 @@ func Bootstrap(ctx context.Context, superuserURL, ownerPassword, appPassword str
 		if _, err := tx.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %s FROM PUBLIC, %s, %s, %s",
 			dbID, pgx.Identifier{RoleApp}.Sanitize(), pgx.Identifier{RoleAgent}.Sanitize(), pgx.Identifier{RoleMCP}.Sanitize())); err != nil {
 			return fmt.Errorf("store: bootstrap: revoke temporary on database: %w", err)
+		}
+		const largeObjectWrites = `pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid),
+			pg_catalog.lo_from_bytea(oid, bytea), pg_catalog.lo_put(oid, bigint, bytea),
+			pg_catalog.lo_unlink(oid), pg_catalog.lowrite(integer, bytea),
+			pg_catalog.lo_truncate(integer, integer), pg_catalog.lo_truncate64(integer, bigint)`
+		if _, err := tx.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+largeObjectWrites+" FROM PUBLIC"); err != nil {
+			return fmt.Errorf("store: bootstrap: set large object privileges: %w", err)
+		}
+		const advisoryLocks = `pg_catalog.pg_advisory_lock(bigint), pg_catalog.pg_advisory_lock(integer, integer),
+			pg_catalog.pg_advisory_lock_shared(bigint), pg_catalog.pg_advisory_lock_shared(integer, integer),
+			pg_catalog.pg_advisory_xact_lock(bigint), pg_catalog.pg_advisory_xact_lock(integer, integer),
+			pg_catalog.pg_advisory_xact_lock_shared(bigint), pg_catalog.pg_advisory_xact_lock_shared(integer, integer),
+			pg_catalog.pg_try_advisory_lock(bigint), pg_catalog.pg_try_advisory_lock(integer, integer),
+			pg_catalog.pg_try_advisory_lock_shared(bigint), pg_catalog.pg_try_advisory_lock_shared(integer, integer),
+			pg_catalog.pg_try_advisory_xact_lock(bigint), pg_catalog.pg_try_advisory_xact_lock(integer, integer),
+			pg_catalog.pg_try_advisory_xact_lock_shared(bigint), pg_catalog.pg_try_advisory_xact_lock_shared(integer, integer),
+			pg_catalog.pg_advisory_unlock(bigint), pg_catalog.pg_advisory_unlock(integer, integer),
+			pg_catalog.pg_advisory_unlock_shared(bigint), pg_catalog.pg_advisory_unlock_shared(integer, integer),
+			pg_catalog.pg_advisory_unlock_all()`
+		if _, err := tx.Exec(ctx, "REVOKE EXECUTE ON FUNCTION "+advisoryLocks+" FROM PUBLIC"); err != nil {
+			return fmt.Errorf("store: bootstrap: revoke advisory lock privileges: %w", err)
+		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf("GRANT EXECUTE ON FUNCTION %s TO %s, %s",
+			advisoryLocks, owner, pgx.Identifier{RoleApp}.Sanitize())); err != nil {
+			return fmt.Errorf("store: bootstrap: grant advisory lock privileges: %w", err)
 		}
 		// JIT compilation cost more than it saved on finstore's queries (the larger insight views spent
 		// most of their time compiling). A database-level setting reaches every role's new sessions;
