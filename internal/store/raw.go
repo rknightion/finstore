@@ -352,22 +352,23 @@ func CaptureBalancesAfterFetch(ctx context.Context, q DBTX, fetch Fetch, beforeS
 }
 
 // CaptureBalanceHasInterveningTransactions reports whether the account's transaction set could
-// have changed between a held balance and its late check. Pages and completions of the same listing run
-// are part of that capture's evidence, not a change from another listing. Both bounds are exclusive
-// so a replay sees only evidence that was available when the late check became possible.
-func CaptureBalanceHasInterveningTransactions(ctx context.Context, q DBTX, balanceFetch Fetch, balanceSeq, completionSeq int64) (bool, error) {
+// have changed between a held balance and its late check. A resumed listing can add a page
+// to the same run. Only pages fetched by the time of the reading can support that check.
+// Both sequence bounds are exclusive so replay sees the same evidence as the original check.
+func CaptureBalanceHasInterveningTransactions(ctx context.Context, q DBTX, balanceFetch Fetch, balance APIResponse, completionSeq int64) (bool, error) {
 	var found bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
 		WHERE r.source = $1 AND (f.account_key = $2 OR f.account_key IS NULL)
-		  AND r.seq > $4 AND r.seq < $5 AND (f.run_id <> $3 OR f.kind <> $6)
+		  AND r.seq > $4 AND r.seq < $5
+		  AND (f.run_id <> $3 OR f.kind <> $6 OR r.fetched_at > $7)
 		  AND r.endpoint = '/transactions' AND r.status BETWEEN 200 AND 299
 		UNION ALL
 		SELECT 1 FROM raw.fetch_complete c JOIN raw.fetch f ON f.id = c.fetch_id
 		WHERE f.source = $1 AND f.account_key = $2 AND f.run_id <> $3
 		  AND f.period_start IS NOT NULL AND f.period_end IS NOT NULL
 		  AND c.seq > $4 AND c.seq < $5
-	)`, balanceFetch.Source, balanceFetch.AccountKey, balanceFetch.RunID, balanceSeq, completionSeq, FetchKindCapture).Scan(&found)
+	)`, balanceFetch.Source, balanceFetch.AccountKey, balanceFetch.RunID, balance.Seq, completionSeq, FetchKindCapture, balance.FetchedAt).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("store: check for transactions after a held capture balance: %w", err)
 	}

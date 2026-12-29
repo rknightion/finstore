@@ -695,7 +695,7 @@ func (a *applier) checkHeldCaptureBalances(ctx context.Context, n SourceNormalis
 		if rec.LastCheckAt != nil && !r.FetchedAt.After(*rec.LastCheckAt) {
 			continue
 		}
-		intervening, err := store.CaptureBalanceHasInterveningTransactions(ctx, a.q, balanceFetch, r.Seq, a.row.Seq)
+		intervening, err := store.CaptureBalanceHasInterveningTransactions(ctx, a.q, balanceFetch, r, a.row.Seq)
 		if err != nil {
 			return err
 		}
