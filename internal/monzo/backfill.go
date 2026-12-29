@@ -127,16 +127,22 @@ func (w *Worker) planRanges(ctx context.Context, accts []account, now time.Time)
 	return append(unfinished, done...), nil
 }
 
-// fetchRange makes one attempt at a range under its own raw.fetch. It does nothing when the
-// deadline has already passed. An attempt is a new root span, monzo.fetch_range, linked to the
-// run's sync.run span: a full-history fetch makes tens of thousands of spans, so each range gets
-// a trace of its own.
+// fetchRange makes one attempt at a range under its own raw.fetch. When the deadline has
+// already passed, it only records an unfinished fetch for a range that still needs its history.
+// An attempt is a new root span, monzo.fetch_range, linked to the run's sync.run span: a
+// full-history fetch makes tens of thousands of spans, so each range gets a trace of its own.
 func (w *Worker) fetchRange(ctx context.Context, runID int64, job rangeJob, deadline time.Time, tally *runTally) error {
-	if !w.now().Before(deadline) {
-		if !job.refetch {
-			tally.fail(categoryWindowClosed)
+	if now := w.now(); !now.Before(deadline) {
+		if job.refetch {
+			return nil
 		}
-		return nil
+		tally.fail(categoryWindowClosed)
+		// The balance check must see that this range was missed, even on replay.
+		_, err := store.InsertFetch(ctx, w.st.DB(), store.Fetch{
+			Source: Source, Kind: kindBackfill, AccountKey: &job.win.AccountKey,
+			PeriodStart: &job.win.PeriodStart, PeriodEnd: &job.before, RunID: runID, StartedAt: now,
+		})
+		return err
 	}
 	ctx, span := telemetry.StartRange(ctx, w.opts.Tracer, semconv.SpanMonzoFetchRange,
 		attribute.String(semconv.SpanSource, Source),

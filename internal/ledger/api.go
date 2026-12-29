@@ -121,6 +121,16 @@ func (a *applier) apiResponse(ctx context.Context, r *store.APIResponse) error {
 		if err := a.insertBalance(ctx, acc, i, b); err != nil {
 			return err
 		}
+		// Keep the balance snapshot even when the transaction set is not fit for checking.
+		if fetch.AccountKey != nil && *fetch.AccountKey == b.AccountSourceKey {
+			incomplete, err := store.TransactionFetchIncomplete(ctx, a.q, fetch, b.AccountSourceKey, r.Seq)
+			if err != nil {
+				return err
+			}
+			if incomplete {
+				continue
+			}
+		}
 		if err := a.absoluteCheck(ctx, n, fetch, r, acc, b); err != nil {
 			return err
 		}
