@@ -91,6 +91,45 @@ func TestCashFlowStandingOrderWindow(t *testing.T) {
 	}
 }
 
+func TestCashFlowStandingOrderStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status *string
+		want   string
+	}{
+		{"inactive", new("iNaCtIvE"), "Quarter Co"},
+		{"active", new("Active"), "Scheduled Co"},
+		{"unspecified", nil, "Scheduled Co"},
+		{"unknown", new("Unrecognised"), "Scheduled Co"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRecFix(t)
+			r.put(rs{name: "Quarter Co", amts: flat(2500, 4), offs: steps(4, 90, -80), detail: md("series_id", "so_quarter")})
+			s := store.StandingOrder{
+				ID: uuid.NewSHA1(testNS, []byte("so/scheduled")), Source: "truelayer:ob-test",
+				AccountID: new(r.acct["cur"].ID), BankRef: *r.acct["cur"].BankRef,
+				MandateKey: "scheduled", Payee: new("Scheduled Co"), Status: tc.status,
+				NextDate: new(r.date(5)), NextAmountMinor: new(int64(-1000)), Currency: new("GBP"),
+			}
+			if _, err := r.core.ApplyStandingOrder(t.Context(), s, []byte(`{}`), []byte("scheduled"), time.Now().UTC(), 20); err != nil {
+				t.Fatal(err)
+			}
+
+			cf, truncated, err := r.reader().CashFlow(t.Context(), store.CashFlowParams{})
+			if err != nil || truncated {
+				t.Fatalf("CashFlow: %v, truncated = %t", err, truncated)
+			}
+			var payees []string
+			for _, p := range cf.Upcoming {
+				payees = append(payees, p.PayeeName)
+			}
+			if !slices.Equal(payees, []string{tc.want}) {
+				t.Errorf("upcoming payees = %v, want [%s]", payees, tc.want)
+			}
+		})
+	}
+}
+
 // Overdue series do not list past projected steps: only the first row may be before today.
 func TestUpcomingOverdueSeriesSkipsMissedSteps(t *testing.T) {
 	r := newRecFix(t)
