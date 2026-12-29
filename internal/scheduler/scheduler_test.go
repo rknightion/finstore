@@ -121,9 +121,6 @@ func TestEveryRunsRepeatedlyAndNeverOverlaps(t *testing.T) {
 			t.Fatalf("delay %d = %v, want %v (all %v)", i, d[i], w, d)
 		}
 	}
-	if s.LastTick().IsZero() {
-		t.Fatal("LastTick not set")
-	}
 }
 
 func TestEveryWithoutJitterStartsAtOnce(t *testing.T) {
@@ -406,7 +403,8 @@ func TestRunWaitsForRunningJob(t *testing.T) {
 func TestRunReturnsWhenIdleJobsAreCancelled(t *testing.T) {
 	s, _, _ := newTest(t)
 	s.after = func(time.Duration) <-chan time.Time { return nil } // never fires
-	s.Every("idle", time.Hour, time.Minute, func(context.Context) error { return nil })
+	var runs atomic.Int32
+	s.Every("idle", time.Hour, time.Minute, func(context.Context) error { runs.Add(1); return nil })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -414,8 +412,8 @@ func TestRunReturnsWhenIdleJobsAreCancelled(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !s.LastTick().IsZero() {
-		t.Fatal("job started although the context was cancelled first")
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("idle job ran %d times despite cancellation, want 0", got)
 	}
 	if err := s.Run(context.Background()); err == nil {
 		t.Fatal("second Run succeeded")

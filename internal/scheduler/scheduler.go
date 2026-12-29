@@ -45,10 +45,9 @@ type Scheduler struct {
 	after func(time.Duration) <-chan time.Time
 	rnd   func(n int64) int64
 
-	mu       sync.Mutex
-	tasks    []task
-	started  bool
-	lastTick time.Time
+	mu      sync.Mutex
+	tasks   []task
+	started bool
 }
 
 // task is one registered job. first gives the delay before its first run; next gives the delay
@@ -168,13 +167,6 @@ func (s *Scheduler) Names() []string {
 	return out
 }
 
-// LastTick returns when any job last started, or the zero time before the first start.
-func (s *Scheduler) LastTick() time.Time {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastTick
-}
-
 // Run starts every job and blocks until ctx is done, then waits for the jobs still running. It
 // returns an error only when called a second time.
 func (s *Scheduler) Run(ctx context.Context) error {
@@ -208,9 +200,6 @@ func (s *Scheduler) loop(ctx context.Context, t task) {
 			return
 		}
 		start := s.now()
-		s.mu.Lock()
-		s.lastTick = start
-		s.mu.Unlock()
 		s.runJob(ctx, t)
 		if t.once {
 			return

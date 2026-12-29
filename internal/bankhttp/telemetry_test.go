@@ -264,8 +264,18 @@ func TestTimeoutIsNoResponseWithTheTimeoutReason(t *testing.T) {
 	if _, err := c.Do(t.Context(), Request{Method: "GET", Path: "/accounts"}); err == nil {
 		t.Fatal("no error")
 	}
-	if len(obs.attempts) != 4 || len(obs.retries) != 3 || obs.retries[0].reason != "timeout" || obs.attempts[0].class != "no_response" {
-		t.Errorf("attempts %v retries %v", obs.attempts, obs.retries)
+	if len(obs.attempts) != 4 || len(obs.retries) != 3 {
+		t.Fatalf("attempts %d retries %d, want 4 and 3", len(obs.attempts), len(obs.retries))
+	}
+	for _, a := range obs.attempts {
+		if want := (observedAttempt{"/accounts", "no_response"}); a != want {
+			t.Errorf("attempt = %v, want %v", a, want)
+		}
+	}
+	for _, r := range obs.retries {
+		if want := (observedRetry{"/accounts", "timeout"}); r != want {
+			t.Errorf("retry = %v, want %v", r, want)
+		}
 	}
 }
 
