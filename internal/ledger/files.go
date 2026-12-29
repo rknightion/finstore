@@ -140,8 +140,8 @@ func (a *applier) importFile(ctx context.Context, f *store.ImportFile) error {
 //
 // For an account with an end (ended_on), statements whose first date is after it and
 // transactions dated after it are left out of the check, and no gap is recorded whose later side
-// is after it: the account that continues it holds those days. An account with no statement left
-// has no gap and no check.
+// is after it: the account that continues it holds those days. reconciled_through is capped at
+// ended_on. An account with no statement left has no gap and no check.
 func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at time.Time) error {
 	stmts, err := a.core.ListStatements(ctx, acc.ID)
 	if err != nil {
@@ -186,6 +186,8 @@ func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at
 	}
 	if len(stmts) == 0 {
 		rec.BreakCount, rec.ReconciledThrough, rec.LastCheckOK, rec.LastDiffMinor, rec.LastCheckAt, rec.FailedOn = 0, nil, nil, nil, nil, nil
+		// With no check left, coverage must not fall back to a pass on the excluded statements.
+		rec.LastPassAt = nil
 		return a.core.PutReconciliation(ctx, rec)
 	}
 	txBreaks := checkFileChains(chains, rows, acc.EndedOn, stmtBals)
@@ -210,6 +212,9 @@ func (a *applier) recomputeContinuity(ctx context.Context, acc store.Account, at
 		before := first.AddDate(0, 0, -1)
 		failedOn = &first
 		through, diff = before, txBreaks[0].diff
+	}
+	if acc.EndedOn != nil && through.After(*acc.EndedOn) {
+		through = *acc.EndedOn
 	}
 	breaks := len(open) + len(txBreaks)
 	ok := breaks == 0 && !sharedFlag(rec)
