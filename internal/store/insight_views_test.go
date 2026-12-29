@@ -887,6 +887,53 @@ func TestFlowClasses(t *testing.T) {
 	}
 }
 
+func TestCashFlowsSharedBankReference(t *testing.T) {
+	f := newInsightFixture(t)
+	f.exec(`UPDATE core.account SET scope = 'joint' WHERE slug = 'ob'`)
+	ref := cpDetail("sort_code", "30-99-99", "account_number", "33333333")
+
+	// The old feed ends on 1 February inclusive. The live feed has a different scope.
+	f.tx(itx{acct: "cur", key: "old_named", date: "2026-02-01", amt: -5100, detail: ref})
+	f.tx(itx{acct: "ob-old", key: "old_leg", date: "2026-02-01", amt: 5100})
+	f.tx(itx{acct: "cur", key: "new_named", date: "2026-02-02", amt: 6200, detail: ref})
+	f.tx(itx{acct: "ob", key: "new_leg", date: "2026-02-02", amt: -6200})
+	// The two legs can settle on opposite sides of the handover.
+	f.tx(itx{acct: "cur", key: "late_named", date: "2026-02-02", amt: -7300, detail: ref})
+	f.tx(itx{acct: "ob-old", key: "early_leg", date: "2026-02-01", amt: 7300})
+	f.tx(itx{acct: "ob-old", key: "old_fee", date: "2026-02-01", amt: -80, detail: ref})
+	f.tx(itx{acct: "ob", key: "new_fee", date: "2026-02-02", amt: -90, detail: ref})
+
+	got := f.flows() // Also fails if a transaction is returned twice.
+	for _, w := range []struct{ key, class, reason, paired string }{
+		{"old_leg", "internal", "paired", "old_named"},
+		{"old_named", "internal", "own_account", ""},
+		{"new_leg", "scope_transfer", "paired", "new_named"},
+		{"new_named", "scope_transfer", "own_account", ""},
+		{"early_leg", "internal", "paired", "late_named"},
+		{"late_named", "internal", "own_account", ""},
+		{"old_fee", "spending", "direction", ""},
+		{"new_fee", "spending", "direction", ""},
+	} {
+		r := got[w.key]
+		if r.class != w.class || r.reason != w.reason {
+			t.Errorf("%s = %s/%s, want %s/%s", w.key, r.class, r.reason, w.class, w.reason)
+		}
+		if w.paired == "" && r.paired != nil || w.paired != "" && (r.paired == nil || *r.paired != f.ids[w.paired]) {
+			t.Errorf("%s paired_id = %v, want partner %q", w.key, r.paired, w.paired)
+		}
+	}
+
+	// The reporting view must count only the two fees as spending and none of the legs as income.
+	var income, spending int64
+	if err := f.q.QueryRow(context.Background(), `SELECT sum(income_minor), sum(spending_minor)
+		FROM agent.monthly_flows WHERE month = '2026-02' AND currency = 'GBP' AND status = 'settled'`).Scan(&income, &spending); err != nil {
+		t.Fatal(err)
+	}
+	if income != 0 || spending != 170 {
+		t.Errorf("monthly_flows income/spending = %d/%d, want 0/170", income, spending)
+	}
+}
+
 // TestCashFlowsConservation: every transaction that is not declined appears exactly once, so per
 // month and currency the sums and the row counts of agent.cash_flows equal those of agent.transactions.
 func TestCashFlowsConservation(t *testing.T) {
