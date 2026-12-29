@@ -204,15 +204,18 @@ func (a *api) transactionsPage(ctx context.Context, accountID, since string, bef
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-// category is the error category of err for logs and sync.run: the bank client's category, or
-// "internal" for anything else.
+// category returns a fixed error category for logs and sync.run, not the error text.
 func category(err error) string {
+	// A rejected refresh can carry both errors. The consent loss takes precedence.
+	if errors.Is(err, ErrConsentLost) {
+		return "consent_lost"
+	}
 	var be *bankhttp.Error
 	if errors.As(err, &be) {
 		return string(be.Category)
 	}
-	if errors.Is(err, ErrConsentLost) {
-		return "consent_lost"
+	if errors.Is(err, errUnexpectedBody) {
+		return "unexpected_body"
 	}
 	// A deadline is a timeout and a real failure; only a cancellation (serve stopping, or a newer
 	// connect replacing this work) is "cancelled", which the state gauges skip.
