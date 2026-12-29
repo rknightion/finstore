@@ -671,7 +671,8 @@ func (a *applier) fetchComplete(ctx context.Context, fc *store.FetchComplete) er
 
 // checkHeldCaptureBalances revisits checks, not snapshots, when completion arrives after a
 // capture's original readings. At this raw row every listing of the account in the directory must
-// be complete, and a rechecked reading must not displace a more recent check.
+// be complete. Do not use the current sum if other transaction evidence has arrived since the
+// reading, or displace a more recent check.
 func (a *applier) checkHeldCaptureBalances(ctx context.Context, n SourceNormaliser, fetch store.Fetch, acc store.Account) error {
 	responses, err := store.CaptureBalancesAfterFetch(ctx, a.q, fetch, a.row.Seq)
 	if err != nil || len(responses) == 0 {
@@ -692,6 +693,13 @@ func (a *applier) checkHeldCaptureBalances(ctx context.Context, n SourceNormalis
 	}
 	for _, r := range responses {
 		if rec.LastCheckAt != nil && !r.FetchedAt.After(*rec.LastCheckAt) {
+			continue
+		}
+		intervening, err := store.CaptureBalanceHasInterveningTransactions(ctx, a.q, balanceFetch, r.Seq, a.row.Seq)
+		if err != nil {
+			return err
+		}
+		if intervening {
 			continue
 		}
 		res, err := a.l.normalise(n, r)
