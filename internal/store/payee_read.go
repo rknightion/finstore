@@ -259,7 +259,7 @@ func MergeChainReturns(ctx context.Context, q DBTX, key, target string) (bool, e
 		own = key
 	}
 	cur := target
-	for range maxMergeSteps {
+	for steps := 0; ; steps++ {
 		g, ok, err := group(cur)
 		if err != nil {
 			return false, fmt.Errorf("store: merge chain: %w", err)
@@ -269,6 +269,10 @@ func MergeChainReturns(ctx context.Context, q DBTX, key, target string) (bool, e
 		}
 		if g == own {
 			return true, nil
+		}
+		// Inspect the group reached by the last hop, but do not follow its merge.
+		if steps == maxMergeSteps {
+			return false, nil
 		}
 		// Match agent.payee_keys: resolve name aliases before choosing the group's latest merge.
 		var next string
@@ -287,5 +291,4 @@ func MergeChainReturns(ctx context.Context, q DBTX, key, target string) (bool, e
 		}
 		cur = next
 	}
-	return false, nil
 }
