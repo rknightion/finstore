@@ -70,10 +70,9 @@ func TestShutdownDuringARunRecordsItCancelled(t *testing.T) {
 	}
 }
 
-// The category recorded for a run that did not end ok follows the context it ran in: when that
-// was cancelled (serve stopping) the run is cancelled, even if the first thing to go wrong was a
-// cut-off bank call that reported network (the tally keeps the first category). An ok run is never
-// rewritten, and a run on a context that is merely past its deadline keeps its own category.
+// A cancelled context rewrites categories that cancellation itself can cause, such as a cut-off
+// bank call reporting network. A real finding is kept, an ok run is never rewritten, and a run on
+// a context that is merely past its deadline keeps its own category.
 func TestFinishRunOfACancelledContextRecordsCancelled(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil, nil)
@@ -101,6 +100,10 @@ func TestFinishRunOfACancelledContextRecordsCancelled(t *testing.T) {
 	}
 	if got := finish(cancelled, outcomeFailed, "network"); got != "cancelled" {
 		t.Errorf("failed network run on a cancelled context = %q, want cancelled", got)
+	}
+	bodyErr := errBody(pathAccounts, "not the expected JSON")
+	if got := finish(cancelled, outcomeFailed, category(bodyErr)); got != "unexpected_body" {
+		t.Errorf("failed run with a malformed response on a cancelled context = %q, want unexpected_body", got)
 	}
 	if got := finish(cancelled, outcomeOK, ""); got != "" {
 		t.Errorf("ok run on a cancelled context = %q, want no category", got)
