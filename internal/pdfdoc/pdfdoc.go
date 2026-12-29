@@ -36,6 +36,9 @@ import (
 const (
 	// maxInflated bounds the total inflated size of the content streams of all pages.
 	maxInflated = 16 << 20
+	// Allow many switches between small font maps, independently of page content.
+	maxFontMap      = 1 << 20
+	maxFontMapTotal = 64 << 20
 	// maxPages bounds the page count of a file.
 	maxPages = 2000
 	// maxTexts bounds the number of strings a file may yield.
@@ -78,7 +81,7 @@ func Read(data []byte) (texts []pdftext.Text, err error) {
 			texts, err = nil, ErrUnreadable
 		}
 	}()
-	return read(data, 1<<20, 64<<20)
+	return read(data, maxFontMap, maxFontMapTotal)
 }
 
 func read(data []byte, mapLimit, mapBudget int64) ([]pdftext.Text, error) {
@@ -110,7 +113,7 @@ func read(data []byte, mapLimit, mapBudget int64) ([]pdftext.Text, error) {
 		if contents.IsNull() {
 			continue
 		}
-		if !chargeInflated(contents, &budget) {
+		if !chargeInflated(contents, &budget) || !chargeFontMaps(page, contents, mapLimit, &mapBudget) {
 			return nil, ErrTooLarge
 		}
 		texts := lines(page.Content().Text)
@@ -170,7 +173,36 @@ func pageList(root pdf.Value) ([]pdf.Page, bool) {
 	return pages, true
 }
 
-// chargeInflated inflates a page's content stream, or array of streams, to count its size
+// chargeFontMaps uses the same operator interpreter as Page.Content. Each Tf selects
+// a fresh font, so count its map once per selection but measure it only once per page.
+func chargeFontMaps(page pdf.Page, contents pdf.Value, limit int64, budget *int64) bool {
+	uses := make(map[string]int64)
+	pdf.Interpret(contents, func(stack *pdf.Stack, op string) {
+		if op == "Tf" && stack.Len() == 2 {
+			stack.Pop() // size
+			uses[stack.Pop().Name()]++
+		}
+		// Page.Content consumes all operands, even for operators it ignores.
+		for stack.Len() > 0 {
+			stack.Pop()
+		}
+	})
+	for name, count := range uses {
+		cmap := page.Font(name).V.Key("ToUnicode")
+		if cmap.Kind() != pdf.Stream {
+			continue
+		}
+		allowed := min(limit, *budget/count)
+		remaining := allowed
+		if !chargeInflated(cmap, &remaining) {
+			return false
+		}
+		*budget -= (allowed - remaining) * count
+	}
+	return true
+}
+
+// chargeInflated inflates a stream, or array of streams, to count its size
 // against the budget. It reports false as soon as the budget runs out, so a decompression bomb
 // is never fully inflated and the library never interprets one.
 func chargeInflated(contents pdf.Value, budget *int64) bool {
