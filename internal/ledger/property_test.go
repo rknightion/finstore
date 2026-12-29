@@ -1,7 +1,6 @@
 package ledger
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -214,20 +213,6 @@ func TestPickClosingDiff(t *testing.T) {
 	}
 }
 
-func sortStatements(stmts []store.Statement) []store.Statement {
-	out := slices.Clone(stmts)
-	slices.SortFunc(out, func(a, b store.Statement) int {
-		if c := a.FirstDate.Compare(b.FirstDate); c != 0 {
-			return c
-		}
-		if c := b.LastDate.Compare(a.LastDate); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.RawSeq, b.RawSeq)
-	})
-	return out
-}
-
 // Statement continuity preserves telescoping balance conservation, is idempotent under duplicate
 // and overlapping part-statements regardless of import order, and detects both balance breaks
 // and exact-period calendar gaps.
@@ -270,7 +255,7 @@ func TestPropertyStatementContinuityAndIdempotentOrdering(t *testing.T) {
 			rt.Fatalf("telescoping sum = %d, want %d", got, netDelta)
 		}
 
-		gaps, through := continuity(sortStatements(stmts))
+		gaps, through, _ := statementChains(orderStatements(stmts), nil, nil)
 		if len(gaps) != 0 {
 			rt.Fatalf("contiguous chain produced gaps: %+v", gaps)
 		}
@@ -296,7 +281,7 @@ func TestPropertyStatementContinuityAndIdempotentOrdering(t *testing.T) {
 			reordered = append(reordered, part)
 		}
 		reordered = rapid.Permutation(reordered).Draw(rt, "stmtPerm")
-		dupGaps, dupThrough := continuity(sortStatements(reordered))
+		dupGaps, dupThrough, _ := statementChains(orderStatements(reordered), nil, nil)
 		if len(dupGaps) != 0 || !dupThrough.Equal(wantLast) {
 			rt.Fatalf("idempotent duplicate/overlap failed: gaps=%+v through=%s want=%s",
 				dupGaps, dupThrough.Format(time.DateOnly), wantLast.Format(time.DateOnly))
@@ -312,7 +297,7 @@ func TestPropertyStatementContinuityAndIdempotentOrdering(t *testing.T) {
 			}
 			broken := slices.Clone(stmts)
 			broken[k].OpeningMinor += diff
-			brokenGaps, _ := continuity(sortStatements(broken))
+			brokenGaps, _, _ := statementChains(orderStatements(broken), nil, nil)
 			if len(brokenGaps) != 1 || brokenGaps[0].DiffMinor != diff ||
 				!brokenGaps[0].AfterDate.Equal(broken[k-1].LastDate) ||
 				!brokenGaps[0].BeforeDate.Equal(broken[k].FirstDate) {
@@ -328,7 +313,7 @@ func TestPropertyStatementContinuityAndIdempotentOrdering(t *testing.T) {
 				holed[i].FirstDate = holed[i].FirstDate.AddDate(0, 0, skipDays)
 				holed[i].LastDate = holed[i].LastDate.AddDate(0, 0, skipDays)
 			}
-			holeGaps, _ := continuity(sortStatements(holed))
+			holeGaps, _, _ := statementChains(orderStatements(holed), nil, nil)
 			if exact {
 				if len(holeGaps) != 1 || holeGaps[0].DiffMinor != 0 ||
 					!holeGaps[0].AfterDate.Equal(holed[k-1].LastDate) ||

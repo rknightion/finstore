@@ -26,9 +26,9 @@ import (
 // Otherwise its transactions are applied with source "import:<format>" (a row already stored from
 // an overlapping statement has the same key, so the same id and hash, and is not stored again),
 // one balance snapshot is stored per BalanceRec, one more for the closing balance on the
-// statement's last date, and the statement itself as a core.statement row. The account's file
-// gaps and reconciliation are then recomputed from all of its statements (see continuity), so the
-// result depends on the set of statements held and not on the order they were imported in.
+// statement's last date, and the statement itself as a core.statement row. recomputeContinuity
+// then uses all of the account's statements to update file gaps and reconciliation, so the result
+// depends on the set of statements held and not on the order they were imported in.
 func (a *applier) importFile(ctx context.Context, f *store.ImportFile) error {
 	acc, err := a.core.GetAccountBySlug(ctx, f.AccountSlug)
 	if errors.Is(err, store.ErrNotFound) {
@@ -307,12 +307,6 @@ func orderStatements(stmts []store.Statement) []store.Statement {
 		return cmp.Compare(a.RawSeq, b.RawSeq)
 	})
 	return out
-}
-
-// continuity walks statements and returns the gaps in walk order and the last date reached.
-func continuity(stmts []store.Statement) ([]store.FileGap, time.Time) {
-	gaps, through, _ := statementChains(orderStatements(stmts), nil, nil)
-	return gaps, through
 }
 
 // statementChains partitions ordered non-empty statements into date-overlapping clusters, resolves
