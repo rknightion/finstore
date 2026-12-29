@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -157,28 +158,76 @@ func TestAccountsListedWithSortCodeAndNumberGetABankRef(t *testing.T) {
 	}
 }
 
-func TestScheduledRunCutShortWritesNoFetchComplete(t *testing.T) {
+func TestScheduledRunCutShortLeavesThePreviousCheck(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	h := connected(t, nil)
+	const account = "acc_test_1"
+	h.requireReconciled(account)
+	before := h.reconciliation(account)
 	h.fake.Advance(time.Hour)
-	// Every attempt at a page fails, retries included.
+	// Both balance reads include a new transaction that the failed page never lists.
+	const amount = -500
+	created := h.fake.Now().Add(-time.Minute)
+	h.fake.AddTransaction(monzotest.Transaction{AccountID: account, Amount: amount, Created: created,
+		Settled: created.Format(time.RFC3339Nano)})
 	h.fake.FailNonJSON(pathTransactions, 4)
-	if err := h.w.RunScheduled(context.Background(), KindHourly); err != nil {
+	if err := h.w.RunScheduled(ctx, KindHourly); err != nil {
 		t.Fatalf("RunScheduled: %v", err)
 	}
+	var period *store.Fetch
 	for _, r := range h.rawRows() {
 		if r.Kind == store.RawFetch && r.Fetch.Kind == KindHourly && r.Fetch.PeriodStart != nil {
-			if done, err := store.FetchCompleted(context.Background(), h.st.DB(), r.Fetch.ID); err != nil || done {
-				t.Fatalf("fetch cut short has a completion: %v %v", done, err)
-			}
+			period = r.Fetch
 		}
 	}
+	if period == nil {
+		t.Fatal("the scheduled run did not start a transaction fetch")
+	}
+	if done, err := store.FetchCompleted(ctx, h.st.DB(), period.ID); err != nil || done {
+		t.Fatalf("fetch cut short has a completion: %v %v", done, err)
+	}
+	responses, err := store.APIResponsesForFetch(ctx, h.st.DB(), period.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closing := slices.IndexFunc(responses, func(r store.APIResponse) bool {
+		return r.Endpoint == pathBalance && r.Status == http.StatusOK
+	})
+	if closing < 0 {
+		t.Fatal("the failed fetch had no successful closing balance")
+	}
+	core, err := store.NewCore(h.st.DB(), store.SchemaCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(phase string) {
+		t.Helper()
+		snap, err := core.LatestBalanceSnapshot(ctx, before.AccountID)
+		if err != nil || snap.RawSeq != responses[closing].Seq || snap.BalanceMinor != before.RunningSumMinor+amount {
+			t.Errorf("%s: failed fetch did not project its closing balance: %+v, %v", phase, snap, err)
+		}
+		if after := h.reconciliation(account); !reflect.DeepEqual(after, before) {
+			t.Errorf("%s: incomplete scheduled fetch changed the previous check", phase)
+		}
+	}
+	check("live")
+	h.renormalise()
+	check("replay")
 	run := h.lastRun(KindHourly)
 	if run.Outcome == nil || *run.Outcome != outcomePartial || run.ErrorCategory == nil || *run.ErrorCategory != "server_error" {
 		t.Fatalf("run = %v %v, want partial server_error", run.Outcome, run.ErrorCategory)
 	}
 	if c := h.consent(); c.LastSyncOKAt != nil && c.LastSyncOKAt.After(run.StartedAt) {
 		t.Fatal("a partial run set last_sync_ok_at")
+	}
+
+	if err := h.w.RunScheduled(ctx, KindHourly); err != nil {
+		t.Fatalf("next RunScheduled: %v", err)
+	}
+	h.requireReconciled(account)
+	if after := h.reconciliation(account); !after.LastCheckAt.After(*before.LastCheckAt) {
+		t.Fatal("a completed fetch did not advance the check")
 	}
 }
 

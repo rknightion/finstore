@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -48,14 +49,15 @@ func (p *stubProjector) calls() []string {
 // harness is one scenario: a private database, the fake API, and a worker whose clock is the
 // fake's and whose sleeps advance it.
 type harness struct {
-	t      *testing.T
-	fake   *monzotest.Fake
-	srv    *httptest.Server
-	st     *store.Store
-	proj   *stubProjector
-	reader *sdkmetric.ManualReader
-	m      *telemetry.Metrics
-	w      *Worker
+	t        *testing.T
+	fake     *monzotest.Fake
+	srv      *httptest.Server
+	st       *store.Store
+	ownerURL string
+	proj     *stubProjector
+	reader   *sdkmetric.ManualReader
+	m        *telemetry.Metrics
+	w        *Worker
 
 	mu      sync.Mutex
 	codes   int
@@ -89,7 +91,8 @@ func newHarnessWith(t *testing.T, fakeOpts []monzotest.Option, mod func(*Options
 		t.Fatal(err)
 	}
 	real := ledger.New(map[string]ledger.SourceNormaliser{Source: Normaliser{}}, nil, loc, nil, nil)
-	h := &harness{t: t, fake: monzotest.New(fakeOpts...), st: st, proj: &stubProjector{real: real}}
+	h := &harness{t: t, fake: monzotest.New(fakeOpts...), st: st,
+		ownerURL: testpg.UserURL(t, super, store.RoleOwner), proj: &stubProjector{real: real}}
 	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		hook, around := h.onRequest, h.around
@@ -367,6 +370,23 @@ func (h *harness) reconciliation(account string) store.Reconciliation {
 		h.t.Fatalf("reconciliation of %s: %v", account, err)
 	}
 	return r
+}
+
+// renormalise rebuilds the worker's projection as the owner under the writer lock.
+func (h *harness) renormalise() {
+	h.t.Helper()
+	ctx := context.Background()
+	owner, err := store.Open(ctx, h.ownerURL)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer owner.Close()
+	if err := owner.WithWriterLock(ctx, store.HolderTest, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := h.proj.real.Renormalise(ctx, tx, false)
+		return err
+	}); err != nil {
+		h.t.Fatalf("renormalise: %v", err)
+	}
 }
 
 // requireReconciled fails unless the account's last check passed with no difference.
