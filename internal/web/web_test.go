@@ -1032,13 +1032,15 @@ func TestStatusPageTableHasLabelledFocusableScrollContainer(t *testing.T) {
 	}
 }
 
-func TestPagesHaveMainLandmarkAndRedirectHasViewportAndH1(t *testing.T) {
+func TestPagesHaveDescriptiveTitlesAndAccessibleStructure(t *testing.T) {
 	pages := []struct {
 		name       string
 		method     string
 		target     string
 		header     map[string]string
+		readErr    error
 		wantStatus int
+		wantTitle  string
 	}{
 		{
 			name:       "status",
@@ -1046,6 +1048,7 @@ func TestPagesHaveMainLandmarkAndRedirectHasViewportAndH1(t *testing.T) {
 			target:     "/",
 			header:     signedIn(nil),
 			wantStatus: http.StatusOK,
+			wantTitle:  "Status - finstore",
 		},
 		{
 			name:       "redirect",
@@ -1053,26 +1056,44 @@ func TestPagesHaveMainLandmarkAndRedirectHasViewportAndH1(t *testing.T) {
 			target:     "/connect/monzo",
 			header:     signedIn(map[string]string{"Sec-Fetch-Site": "same-origin"}),
 			wantStatus: http.StatusOK,
+			wantTitle:  "Redirecting to bank - finstore",
 		},
 		{
-			name:       "error",
+			name:       "bad request",
 			method:     http.MethodGet,
 			target:     "/callback/monzo",
 			wantStatus: http.StatusBadRequest,
+			wantTitle:  "Bad Request - finstore",
+		},
+		{
+			name:       "service unavailable",
+			method:     http.MethodGet,
+			target:     "/",
+			header:     signedIn(nil),
+			readErr:    errors.New("status read failed"),
+			wantStatus: http.StatusServiceUnavailable,
+			wantTitle:  "Service Unavailable - finstore",
 		},
 	}
 
+	titleRe := regexp.MustCompile(`<title>([^<]*)</title>`)
 	mainH1Re := regexp.MustCompile(`(?s)<main>.*?<h1>[^<]+</h1>.*?</main>`)
 	const viewportMeta = `<meta name="viewport" content="width=device-width, initial-scale=1">`
 
 	for _, tc := range pages {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newServer(t, &fakeConn{}, &fakeReader{}, nil)
+			h := newServer(t, &fakeConn{}, &fakeReader{readErr: tc.readErr}, nil)
 			rec := do(h, tc.method, tc.target, tc.header)
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.wantStatus, rec.Body.String())
 			}
 			body := rec.Body.String()
+			titles := titleRe.FindAllStringSubmatch(body, -1)
+			if len(titles) != 1 {
+				t.Errorf("rendered %d titles, want 1", len(titles))
+			} else if got := titles[0][1]; got != tc.wantTitle {
+				t.Errorf("title = %q, want %q", got, tc.wantTitle)
+			}
 			if !strings.Contains(body, viewportMeta) {
 				t.Errorf("%s page lacks %s:\n%s", tc.name, viewportMeta, body)
 			}
