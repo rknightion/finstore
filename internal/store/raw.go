@@ -314,6 +314,24 @@ func APIResponsesForFetch(ctx context.Context, q DBTX, fetchID int64) ([]APIResp
 	return out, nil
 }
 
+// OpenCaptureFetch finds the unfinished listing for a held capture balance and window.
+// A zero id means the balance's original run has no such listing.
+func OpenCaptureFetch(ctx context.Context, q DBTX, balanceID int64, start, end time.Time) (int64, error) {
+	var id int64
+	err := q.QueryRow(ctx, `SELECT f.id FROM raw.fetch b JOIN raw.fetch f
+		ON f.run_id = b.run_id AND f.source = b.source AND f.account_key = b.account_key
+		WHERE b.id = $1 AND b.kind = $2 AND f.kind = $3 AND f.period_start = $4 AND f.period_end = $5
+		AND NOT EXISTS (SELECT FROM raw.fetch_complete c WHERE c.fetch_id = f.id)`,
+		balanceID, FetchKindCaptureMeta, FetchKindCapture, start, end).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("store: find unfinished capture listing: %w", err)
+	}
+	return id, nil
+}
+
 // CaptureBalancesAfterFetch returns successful balance responses of the same capture directory
 // and account that were recorded after the fetch began but before beforeSeq.
 func CaptureBalancesAfterFetch(ctx context.Context, q DBTX, fetch Fetch, beforeSeq int64) ([]APIResponse, error) {
@@ -334,7 +352,7 @@ func CaptureBalancesAfterFetch(ctx context.Context, q DBTX, fetch Fetch, beforeS
 }
 
 // CaptureBalanceHasInterveningTransactions reports whether the account's transaction set could
-// have changed between a held balance and its late check. Completions in the balance's own run
+// have changed between a held balance and its late check. Pages and completions of the same listing run
 // are part of that capture's evidence, not a change from another listing. Both bounds are exclusive
 // so a replay sees only evidence that was available when the late check became possible.
 func CaptureBalanceHasInterveningTransactions(ctx context.Context, q DBTX, balanceFetch Fetch, balanceSeq, completionSeq int64) (bool, error) {
@@ -342,14 +360,14 @@ func CaptureBalanceHasInterveningTransactions(ctx context.Context, q DBTX, balan
 	err := q.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
 		WHERE r.source = $1 AND (f.account_key = $2 OR f.account_key IS NULL)
-		  AND r.seq > $4 AND r.seq < $5
+		  AND r.seq > $4 AND r.seq < $5 AND (f.run_id <> $3 OR f.kind <> $6)
 		  AND r.endpoint = '/transactions' AND r.status BETWEEN 200 AND 299
 		UNION ALL
 		SELECT 1 FROM raw.fetch_complete c JOIN raw.fetch f ON f.id = c.fetch_id
 		WHERE f.source = $1 AND f.account_key = $2 AND f.run_id <> $3
 		  AND f.period_start IS NOT NULL AND f.period_end IS NOT NULL
 		  AND c.seq > $4 AND c.seq < $5
-	)`, balanceFetch.Source, balanceFetch.AccountKey, balanceFetch.RunID, balanceSeq, completionSeq).Scan(&found)
+	)`, balanceFetch.Source, balanceFetch.AccountKey, balanceFetch.RunID, balanceSeq, completionSeq, FetchKindCapture).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("store: check for transactions after a held capture balance: %w", err)
 	}
