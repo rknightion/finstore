@@ -133,21 +133,22 @@ func TestAuthTokenAndData(t *testing.T) {
 
 // A range starting before the earliest date is refused; a failing transactions call fails once.
 func TestTransactionsRefusalsAndFailures(t *testing.T) {
-	f, c := setup(t, WithEarliestFrom(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)))
+	f, c := setup(t)
 	f.RegisterCode(lloyds, "code-a")
 	access, _ := c.exchange("code-a")
 	_, doc := c.do("GET", "/data/v1/accounts", nil, access)
 	id := list(doc)[0]["account_id"].(string)
 	path := "/data/v1/accounts/" + id + "/transactions"
-	if st, doc := c.do("GET", path+"?from=2023-12-31&to=2026-11-11", nil, access); st != 400 || doc["error"] != "invalid_date_range" {
+	if st, doc := c.do("GET", path+"?from=2020-12-31&to=2026-11-11", nil, access); st != 400 || doc["error"] != "invalid_date_range" {
 		t.Errorf("early range: %d %v", st, doc)
 	}
+	valid := path + "?from=2021-01-01&to=2026-11-11"
 	f.FailTransactions(lloyds, 1)
-	if st, _ := c.do("GET", path+"?from=2024-01-01&to=2026-11-11", nil, access); st != 500 {
+	if st, _ := c.do("GET", valid, nil, access); st != 500 {
 		t.Errorf("failing call: %d", st)
 	}
 	f.SetHistoryStart(lloyds, time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC))
-	if st, doc := c.do("GET", path+"?from=2024-01-01&to=2026-11-11", nil, access); st != 200 || len(list(doc)) != 1 {
+	if st, doc := c.do("GET", valid, nil, access); st != 200 || len(list(doc)) != 1 {
 		t.Errorf("shorter history: %d %v", st, doc)
 	}
 }

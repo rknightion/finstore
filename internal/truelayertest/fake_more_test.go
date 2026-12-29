@@ -157,7 +157,7 @@ func TestFailWithStatusAndCode(t *testing.T) {
 }
 
 // SetSCAWindow makes the two mandate reads answer 403 sca_exceeded once the window after the code
-// exchange has passed, and nothing else; ClearSCAWindow undoes it.
+// exchange has passed, and nothing else.
 func TestSCAWindowRefusesOnlyTheMandateReadsAfterTheWindow(t *testing.T) {
 	f, c := setup(t)
 	f.SetSCAWindow(lloyds, 10*time.Minute)
@@ -186,10 +186,6 @@ func TestSCAWindowRefusesOnlyTheMandateReadsAfterTheWindow(t *testing.T) {
 		if st, _ := c.do("GET", "/data/v1/accounts/"+id+path, nil, access); st != 200 {
 			t.Errorf("%s is not a mandate read: %d", path, st)
 		}
-	}
-	f.ClearSCAWindow(lloyds)
-	if st, _ := c.do("GET", "/data/v1/accounts/"+id+"/direct_debits", nil, access); st != 200 {
-		t.Errorf("after ClearSCAWindow: %d", st)
 	}
 	// A window of zero refuses every read, and a new code exchange restarts the window.
 	f.SetSCAWindow(lloyds, 0)

@@ -117,7 +117,6 @@ type Fake struct {
 	accounts []Account
 	txs      []*Transaction
 	pots     map[string][]*Pot
-	balances map[string]int64
 	nextTx   int
 
 	codes    map[string]bool
@@ -146,14 +145,13 @@ type Fake struct {
 func New(opts ...Option) *Fake {
 	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	f := &Fake{
-		base:     func() time.Time { return start },
-		window:   300 * time.Second,
-		pots:     map[string][]*Pot{},
-		balances: map[string]int64{},
-		codes:    map[string]bool{},
-		limited:  map[string]int{},
-		nonJSON:  map[string]int{},
-		counts:   map[string]int{},
+		base:    func() time.Time { return start },
+		window:  300 * time.Second,
+		pots:    map[string][]*Pot{},
+		codes:   map[string]bool{},
+		limited: map[string]int{},
+		nonJSON: map[string]int{},
+		counts:  map[string]int{},
 	}
 	for _, o := range opts {
 		o(f)
@@ -302,22 +300,6 @@ func (f *Fake) AddPot(accountID string, p Pot) {
 	f.mu.Unlock()
 }
 
-// SetBalance overrides an account's balance, simulating a mismatch with its
-// transactions.
-func (f *Fake) SetBalance(accountID string, balance int64) {
-	f.mu.Lock()
-	f.balances[accountID] = balance
-	f.mu.Unlock()
-}
-
-// ClearBalance removes an override, so the balance is again the sum of the
-// account's non-declined transactions.
-func (f *Fake) ClearBalance(accountID string) {
-	f.mu.Lock()
-	delete(f.balances, accountID)
-	f.mu.Unlock()
-}
-
 // AddTransaction adds a transaction and returns it as stored. An empty ID
 // gets the next synthetic id, an empty Currency becomes GBP and a zero
 // Created becomes the fake clock.
@@ -356,14 +338,6 @@ func (f *Fake) UpdateTransaction(id string, fn func(*Transaction)) bool {
 		}
 	}
 	return false
-}
-
-// SettleTransaction sets the settled timestamp, as when a pending
-// transaction settles.
-func (f *Fake) SettleTransaction(id string, at time.Time) bool {
-	return f.UpdateTransaction(id, func(tx *Transaction) {
-		tx.Settled = at.UTC().Format(time.RFC3339Nano)
-	})
 }
 
 // SetTransactionAmount changes a transaction's amount.
@@ -585,12 +559,10 @@ func (f *Fake) balance(id string) reply {
 	if !f.hasAccount(id) {
 		return jsonErr(http.StatusNotFound, "not_found")
 	}
-	bal, ok := f.balances[id]
-	if !ok {
-		for _, tx := range f.txs {
-			if tx.AccountID == id && tx.DeclineReason == "" {
-				bal += tx.Amount
-			}
+	var bal int64
+	for _, tx := range f.txs {
+		if tx.AccountID == id && tx.DeclineReason == "" {
+			bal += tx.Amount
 		}
 	}
 	total := bal
