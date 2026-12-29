@@ -229,7 +229,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 	// fetch per directory for those that name no account (2) plus one per directory and account
 	// for those that do (acc_one and acc_two in dirA, acc_one in dirB).
 	c := count(t, st.DB())
-	if c.fetches != 9 || c.responses != total || c.completions != 3 {
+	if c.fetches != 9 || c.responses != total || c.completions != 3 || c.runs != 2 {
 		t.Fatalf("counts = %+v", c)
 	}
 
@@ -244,6 +244,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			fetches[row.Fetch.ID] = *row.Fetch
 		}
 	}
+	runCounts := map[int64]int{}
 	for _, e := range append(append([]entry{}, esA...), esB...) {
 		got, ok := byKey[fmt.Sprintf("%s|%d", e.endpoint, e.at.UnixNano())]
 		if !ok {
@@ -262,6 +263,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			t.Fatalf("params of %s differ: %s", e.endpoint, got.Params)
 		}
 		f := fetches[got.FetchID]
+		runCounts[f.RunID]++
 		if e.endpoint == "/transactions" {
 			if f.Kind != "capture" || f.AccountKey == nil || f.PeriodStart == nil || !f.PeriodStart.Equal(mustTime(t, e.since)) ||
 				!f.PeriodEnd.Equal(mustTime(t, e.before)) || f.RunID == 0 {
@@ -276,7 +278,7 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 			if f.AccountKey != nil {
 				got = *f.AccountKey
 			}
-			if f.Kind != "meta" || got != named || f.PeriodStart != nil || f.PeriodEnd != nil || f.RunID == 0 {
+			if f.Kind != "capture_meta" || got != named || f.PeriodStart != nil || f.PeriodEnd != nil || f.RunID == 0 {
 				t.Fatalf("%s response is under fetch %+v, want a meta fetch naming account %q with no period", e.endpoint, f, named)
 			}
 		}
@@ -297,9 +299,15 @@ func TestLoadStoresEveryResponseExactly(t *testing.T) {
 		t.Fatalf("fetches with two pages = %d, want 2", twoPage)
 	}
 
-	run, err := store.GetRun(context.Background(), st.DB(), fetchRun(fetches))
-	if err != nil || run.Source != "monzo" || run.Kind != "capture" || run.Outcome == nil || *run.Outcome != "ok" {
-		t.Fatalf("run = %+v, %v", run, err)
+	if len(runCounts) != 2 {
+		t.Fatalf("responses belong to %d runs, want 2", len(runCounts))
+	}
+	for id, n := range runCounts {
+		run, err := store.GetRun(context.Background(), st.DB(), id)
+		if err != nil || run.Source != "monzo" || run.Kind != "capture" || run.Outcome == nil || *run.Outcome != "ok" ||
+			run.Requests != n || run.RowsSeen != n {
+			t.Fatalf("run = %+v, %v; want %d requests and loaded rows", run, err, n)
+		}
 	}
 }
 
@@ -359,13 +367,6 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 			}
 		})
 	}
-}
-
-func fetchRun(fs map[int64]store.Fetch) int64 {
-	for _, f := range fs {
-		return f.RunID
-	}
-	return 0
 }
 
 func mustTime(t *testing.T, s string) time.Time {
@@ -794,7 +795,7 @@ func TestLoadStoresATransactionsProbeAsAnOrdinaryResponse(t *testing.T) {
 		}
 	}
 	f, ok := fetches[probeFetch]
-	if !ok || f.Kind != "meta" || f.PeriodStart != nil || f.PeriodEnd != nil {
+	if !ok || f.Kind != "capture_meta" || f.PeriodStart != nil || f.PeriodEnd != nil {
 		t.Fatalf("the probe is under fetch %+v, want a meta fetch with no period", f)
 	}
 	if done, err := store.FetchCompleted(context.Background(), st.DB(), probeFetch); err != nil || done {

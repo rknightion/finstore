@@ -28,7 +28,7 @@ const (
 type Fetch struct {
 	ID          int64 // from raw.seq; ignored on insert
 	Source      string
-	Kind        string     // backfill | hourly | nightly | capture | meta
+	Kind        string     // backfill | hourly | nightly | capture | capture_meta | meta
 	AccountKey  *string    // the source's account id; nil for an account-list fetch
 	PeriodStart *time.Time // the period asked for; nil when the fetch has none
 	PeriodEnd   *time.Time
@@ -275,8 +275,8 @@ func TransactionFetchIncomplete(ctx context.Context, q DBTX, balanceFetch Fetch,
 	if balanceFetch.PeriodStart != nil && balanceFetch.PeriodEnd != nil {
 		periodFetchID = balanceFetch.ID
 	} else if balanceFetch.Kind == "meta" {
-		// Capture loads group separate directories into one run, so its period-less balance
-		// cannot be linked to transaction fetches by run and account alone.
+		// Legacy capture loads shared a run across directories, so their balances cannot be
+		// linked to listings by run and account alone. New loads use capture_meta instead.
 		return false, nil
 	}
 	// A full-history run must reach the start of the balance fetch. In old raw history a range
