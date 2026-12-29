@@ -721,6 +721,16 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 
 func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 	t.Parallel()
+	checkHeldBalanceAfterCompletion(t, false)
+}
+
+func TestLoadDoesNotCheckHeldBalancesAgainstLaterTransactions(t *testing.T) {
+	t.Parallel()
+	checkHeldBalanceAfterCompletion(t, true)
+}
+
+func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
+	t.Helper()
 	ctx := context.Background()
 	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
@@ -759,24 +769,41 @@ func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 		}
 		return res
 	}
+	wantSum := int64(100)
 	assertCheck := func(stage string, checked bool) {
 		t.Helper()
 		rec, err := core.GetReconciliation(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if rec.RunningSumMinor != wantSum {
+			t.Errorf("%s: running sum = %d, want %d", stage, rec.RunningSumMinor, wantSum)
+		}
 		if checked {
 			if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
 				t.Errorf("%s: held closing balance was not checked after the last listing completed", stage)
 			}
-		} else if rec.LastCheckAt != nil {
-			t.Errorf("%s: balance checked before all listings completed", stage)
+		} else if rec.LastCheckAt != nil || rec.LastDiffMinor != nil {
+			if rec.LastDiffMinor != nil {
+				t.Logf("%s: recorded difference = %d", stage, *rec.LastDiffMinor)
+			}
+			t.Errorf("%s: held closing balance should remain unchecked", stage)
 		}
 	}
 	if res := load(); res.ResponsesLoaded != len(entries) || res.FetchesCompleted != 0 {
 		t.Fatalf("first load: %+v", res)
 	}
 	assertCheck("first load", false)
+	if intervening {
+		later := writeDir(t, []entry{
+			txPage(account, y25b, "2027-01-01T00:00:00Z", at(6), `{"transactions":[{"id":"tx_later","amount":50,"created":"2026-01-02T10:00:00Z","settled":"2026-01-02T10:00:00Z"}]}`),
+		}, nil)
+		if _, err := loadAll(t, st, proj, later); err != nil {
+			t.Fatal(err)
+		}
+		wantSum = 150
+		assertCheck("intervening transaction", false)
+	}
 	original := count(t, st.DB())
 	for i := range ranges {
 		ranges[i].Complete = true
@@ -785,7 +812,7 @@ func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 		if res := load(); res.ResponsesLoaded != 0 || res.ResponsesSkipped != len(entries) || res.FetchesCompleted != 1 {
 			t.Fatalf("completion %d: %+v, want only one new completion", i+1, res)
 		}
-		assertCheck("completion load", i == len(ranges)-1)
+		assertCheck("completion load", !intervening && i == len(ranges)-1)
 	}
 	if res := load(); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
 		t.Fatalf("repeated load: %+v, want no new raw rows", res)
@@ -800,7 +827,7 @@ func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	assertCheck("replay", true)
+	assertCheck("replay", !intervening)
 }
 
 // When every page of a finished fetch is held but no single stored fetch holds exactly those
