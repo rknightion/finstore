@@ -247,6 +247,31 @@ func TestPayeeMergeRefusals(t *testing.T) {
 	r.mustRun(func(ctx context.Context, e Env) int { return PayeeMerge(ctx, e, "n:other", gamma) })
 }
 
+func TestPayeeMergeRefusesLoopThroughRenormalisedAlias(t *testing.T) {
+	r := newPayeeRig(t)
+	core, err := store.NewCore(r.st.DB(), store.SchemaCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No transactions name these payees, so the merge must be refused by walking the chain.
+	// The alias was stored when the normaliser still kept the company suffix.
+	const key, target = "n:ghost club", "n:ghost shop"
+	if err := core.PutPayeeAlias(t.Context(), store.PayeeAlias{
+		PayeeKey: "n:ghost shop ltd", NameSample: new("Ghost Shop Ltd"), IntoKey: new(key),
+		EntrySeq: 1, EnteredAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := r.entries()
+	code, out, stderr := r.run(func(ctx context.Context, e Env) int { return PayeeMerge(ctx, e, key, target) })
+	if code == ExitOK || out != "" || !strings.Contains(stderr, "merge chain that returns to --key") {
+		t.Errorf("merge loop was not refused: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if n := r.entries(); n != before {
+		t.Errorf("refused merge wrote %d entries", n-before)
+	}
+}
+
 // A payee_id can be a key no transaction has (the target of a merge), and a member key can have no
 // transaction of its own; both resolve to their payee when the payee has transactions.
 func TestPayeeResolvesKeysWithoutTransactionsOfTheirOwn(t *testing.T) {
