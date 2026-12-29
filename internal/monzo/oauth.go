@@ -163,9 +163,12 @@ func (t *tokens) access(ctx context.Context) (string, error) {
 		return tok.AccessToken, nil
 	}
 	// The consent this pair belongs to: the pair and the consent are written together, under
-	// this mutex, by exchange.
+	// this mutex, by exchange. Only a consent that has not been lost can refresh its pair.
 	var consentID int64
 	if cur, err := t.consents.Current(ctx, q); err == nil {
+		if cur.State == store.ConsentLost {
+			return "", ErrConsentLost
+		}
 		consentID = cur.ID
 	} else if !errors.Is(err, consent.ErrNoConsent) {
 		return "", err

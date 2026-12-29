@@ -204,11 +204,13 @@ func (a *api) transactionsPage(ctx context.Context, accountID, since string, bef
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
+const categoryConsentLost = "consent_lost"
+
 // category returns a fixed error category for logs and sync.run, not the error text.
 func category(err error) string {
 	// A rejected refresh can carry both errors. The consent loss takes precedence.
 	if errors.Is(err, ErrConsentLost) {
-		return "consent_lost"
+		return categoryConsentLost
 	}
 	var be *bankhttp.Error
 	if errors.As(err, &be) {
@@ -231,6 +233,10 @@ func category(err error) string {
 // isBankFailure reports whether err is a failed request or a response that could not be read,
 // as opposed to a store failure, a lost consent or a cancelled context.
 func isBankFailure(err error) bool {
+	// A rejected refresh joins the bank error to ErrConsentLost. Optional reads must stop.
+	if errors.Is(err, ErrConsentLost) {
+		return false
+	}
 	var be *bankhttp.Error
 	return errors.As(err, &be) || errors.Is(err, errUnexpectedBody)
 }
