@@ -318,9 +318,12 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		incompleteFirst bool
+		page            string
 	}{
-		{"complete_first", false},
-		{"incomplete_first", true},
+		{"complete_first", false, `{"transactions":[]}`},
+		{"incomplete_first", true, `{"transactions":[]}`},
+		{"complete_before_partial", false, `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`},
+		{"partial_before_complete", true, `{"transactions":[{"id":"tx_later","amount":25,"created":"2024-01-03T10:00:00Z"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -335,7 +338,7 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}})
 			incomplete := writeDir(t, []entry{
 				meta("/balance", params, 200, at(4), `{"balance":125}`),
-				txPage(account, y24s, y24b, at(5), `{"transactions":[]}`),
+				txPage(account, y24s, y24b, at(5), tc.page),
 				meta("/balance", params, 200, at(6), `{"balance":125}`),
 			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1}})
 			dirs := []string{complete, incomplete}
@@ -799,16 +802,32 @@ func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
 
 func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 	t.Parallel()
-	checkHeldBalanceAfterCompletion(t, false)
+	checkHeldBalanceAfterCompletion(t, noLaterCapture)
 }
 
 func TestLoadDoesNotCheckHeldBalancesAgainstLaterTransactions(t *testing.T) {
 	t.Parallel()
-	checkHeldBalanceAfterCompletion(t, true)
+	checkHeldBalanceAfterCompletion(t, separateLoad)
 }
 
-func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
+func TestLoadSeparatesLaterPartialCaptureInBatch(t *testing.T) {
+	t.Run("partial_first", func(t *testing.T) { checkHeldBalanceAfterCompletion(t, partialFirst) })
+	t.Run("partial_last", func(t *testing.T) { checkHeldBalanceAfterCompletion(t, partialLast) })
+}
+
+type laterCapture int
+
+const (
+	noLaterCapture laterCapture = iota
+	separateLoad
+	partialFirst
+	partialLast
+)
+
+func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 	t.Helper()
+	intervening := laterMode != noLaterCapture
+	sameBatch := laterMode == partialFirst || laterMode == partialLast
 	ctx := context.Background()
 	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
@@ -868,14 +887,27 @@ func checkHeldBalanceAfterCompletion(t *testing.T, intervening bool) {
 			t.Errorf("%s: held closing balance should remain unchecked", stage)
 		}
 	}
-	if res := load(); res.ResponsesLoaded != len(entries) || res.FetchesCompleted != 0 {
-		t.Fatalf("first load: %+v", res)
-	}
-	assertCheck("first load", false)
+	var later string
 	if intervening {
-		later := writeDir(t, []entry{
+		later = writeDir(t, []entry{
 			txPage(account, y25b, "2027-01-01T00:00:00Z", at(6), `{"transactions":[{"id":"tx_later","amount":50,"created":"2026-01-02T10:00:00Z","settled":"2026-01-02T10:00:00Z"}]}`),
 		}, nil)
+	}
+	dirs := []string{dir}
+	wantLoaded := len(entries)
+	if sameBatch {
+		dirs = append(dirs, later)
+		if laterMode == partialFirst {
+			dirs[0], dirs[1] = dirs[1], dirs[0]
+		}
+		wantSum = 150
+		wantLoaded++
+	}
+	if res, err := loadAll(t, st, proj, dirs...); err != nil || res.ResponsesLoaded != wantLoaded || res.FetchesCompleted != 0 {
+		t.Fatalf("first load: %+v, %v", res, err)
+	}
+	assertCheck("first load", false)
+	if intervening && !sameBatch {
 		if _, err := loadAll(t, st, proj, later); err != nil {
 			t.Fatal(err)
 		}
