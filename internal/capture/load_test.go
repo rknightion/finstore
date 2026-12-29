@@ -719,6 +719,84 @@ func TestLoadWritesTheCompletionOnceWhenAllPagesAreHeldAndTheFetchIsNowComplete(
 	}
 }
 
+func TestLoadRetainsIncompleteCaptureEvidence(t *testing.T) {
+	for _, mode := range []string{"no pages", "held page", "extra page"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			super := testpg.Migrated(t, ledger.NormaliserRev)
+			st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(st.Close)
+			owner, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleOwner))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(owner.Close)
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			entries := []entry{
+				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+				meta("/balance", params, 200, at(1), `{"balance":100}`),
+				meta("/balance", params, 200, at(4), `{"balance":100}`),
+			}
+			page := txPage(account, y24s, y24b, at(2), `{"transactions":[]}`)
+			ranges := []rng{{Account: account, Since: y24s, Before: y24b}}
+			load := func(es []entry) capture.Result {
+				t.Helper()
+				res, err := loadAll(t, st, proj, writeDir(t, es, ranges))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			if mode != "no pages" {
+				ranges[0].Pages++
+				if mode == "held page" {
+					load([]entry{page})
+				}
+				entries = append(entries, page)
+			}
+			load(entries)
+			id := ledger.AccountID("monzo", account)
+			rec, err := core.GetReconciliation(ctx, id)
+			if err != nil || rec.LastCheckAt != nil {
+				t.Fatalf("partial check = %v, err = %v", rec.LastCheckAt, err)
+			}
+			ranges[0].Complete = true
+			ranges[0].Pages++
+			entries = append(entries, txPage(account, y24s, y24b, at(3), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`))
+			if res := load(entries); res.FetchesCompleted != 1 || res.ResponsesSkipped < 3 {
+				t.Fatalf("completion: %+v", res)
+			}
+			check := func() {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, id)
+				if err != nil || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(4)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Fatalf("missing passing check at closing balance: %+v, %v", rec, err)
+				}
+			}
+			check()
+			if res := load(entries); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
+				t.Fatalf("reload: %+v", res)
+			}
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+		})
+	}
+}
+
 func TestLoadChecksHeldBalancesWhenTheLastListingCompletes(t *testing.T) {
 	t.Parallel()
 	checkHeldBalanceAfterCompletion(t, false)
