@@ -39,10 +39,8 @@ import (
 )
 
 const (
-	sourceMonzo  = "monzo"
-	fetchCapture = "capture"
-	fetchMeta    = "capture_meta"
-	runKind      = "capture"
+	sourceMonzo = "monzo"
+	runKind     = "capture"
 
 	endpointAccounts     = "/accounts"
 	endpointTransactions = "/transactions"
@@ -265,7 +263,7 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 		k := metaKey{r.dir, r.account}
 		id, ok := metaFetch[k]
 		if !ok {
-			f := store.Fetch{Source: sourceMonzo, Kind: fetchMeta, RunID: run.id, StartedAt: metaStart[r.dir]}
+			f := store.Fetch{Source: sourceMonzo, Kind: store.FetchKindCaptureMeta, RunID: run.id, StartedAt: metaStart[r.dir]}
 			if r.account != "" {
 				f.AccountKey = &r.account
 			}
@@ -346,7 +344,7 @@ func writeFetch(ctx context.Context, q store.DBTX, runID int64, g *fetchGroup, r
 	}
 	account := first.account
 	fetchID, err := store.InsertFetch(ctx, q, store.Fetch{
-		Source: sourceMonzo, Kind: fetchCapture, AccountKey: &account,
+		Source: sourceMonzo, Kind: store.FetchKindCapture, AccountKey: &account,
 		PeriodStart: &first.since, PeriodEnd: &first.before, RunID: runID, StartedAt: first.fetchedAt,
 	})
 	if err != nil {
@@ -401,7 +399,7 @@ func completeHeldFetch(ctx context.Context, q store.DBTX, g *fetchGroup, res *Re
 		if err != nil {
 			return false, err
 		}
-		if n != len(g.pages) || f.Kind != fetchCapture || f.AccountKey == nil || *f.AccountKey != first.account ||
+		if n != len(g.pages) || f.Kind != store.FetchKindCapture || f.AccountKey == nil || *f.AccountKey != first.account ||
 			f.PeriodStart == nil || !f.PeriodStart.Equal(first.since) || f.PeriodEnd == nil || !f.PeriodEnd.Equal(first.before) {
 			continue
 		}

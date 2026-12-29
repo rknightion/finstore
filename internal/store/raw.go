@@ -24,6 +24,12 @@ const (
 	RawOperatorEntry RawKind = "operator_entry"
 )
 
+// Fetch kinds for transaction pages and other responses in a capture directory.
+const (
+	FetchKindCapture     = "capture"
+	FetchKindCaptureMeta = "capture_meta"
+)
+
 // Fetch is a raw.fetch row: one fetch from a source, written when it starts.
 type Fetch struct {
 	ID          int64 // from raw.seq; ignored on insert
@@ -304,6 +310,25 @@ func APIResponsesForFetch(ctx context.Context, q DBTX, fetchID int64) ([]APIResp
 	out, err := pgx.CollectRows(rows, scanAPIResponse)
 	if err != nil {
 		return nil, fmt.Errorf("store: responses for fetch: %w", err)
+	}
+	return out, nil
+}
+
+// CaptureBalancesAfterFetch returns successful balance responses of the same capture directory
+// and account that were recorded after the fetch began but before beforeSeq.
+func CaptureBalancesAfterFetch(ctx context.Context, q DBTX, fetch Fetch, beforeSeq int64) ([]APIResponse, error) {
+	rows, err := q.Query(ctx, `SELECT `+prefixed("r.", apiResponseColumnList)+`
+		FROM raw.api_response r JOIN raw.fetch f ON f.id = r.fetch_id
+		WHERE f.run_id = $1 AND f.source = $2 AND f.account_key = $3 AND f.kind = $4
+		  AND r.source = $2 AND r.endpoint = '/balance' AND r.status BETWEEN 200 AND 299
+		  AND r.seq > $5 AND r.seq < $6
+		ORDER BY r.seq`, fetch.RunID, fetch.Source, fetch.AccountKey, FetchKindCaptureMeta, fetch.ID, beforeSeq)
+	if err != nil {
+		return nil, fmt.Errorf("store: look up held capture balances: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, scanAPIResponse)
+	if err != nil {
+		return nil, fmt.Errorf("store: look up held capture balances: %w", err)
 	}
 	return out, nil
 }
