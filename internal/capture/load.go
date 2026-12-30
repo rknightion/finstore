@@ -188,6 +188,52 @@ func endBatch(span trace.Span, count int, err error) {
 	span.End()
 }
 
+// balanceWindow returns the position after the reading's own listings and the
+// exclusive end of their combined period, capped at the reading itself.
+func balanceWindow(order []*fetchGroup, r *response) (last int, end int64) {
+	for i, g := range order {
+		if g.key.dir == r.dir && g.key.account == r.account {
+			if last == 0 || g.key.before > end {
+				end = g.key.before
+			}
+			last = i + 1
+		}
+	}
+	if last == 0 || end > r.fetchedAt.UnixNano() {
+		end = r.fetchedAt.UnixNano()
+	}
+	return last, end
+}
+
+// orderRefetches brings complete repairs of the earlier period ahead of wholly
+// later listings. Keep fetches intact and in fetch order within each period.
+// Never move a repair across a partial listing or an overlapping window.
+func orderRefetches(order []*fetchGroup, r *response) {
+	last, end := balanceWindow(order, r)
+	later := -1
+	for i := last; i < len(order); i++ {
+		g := order[i]
+		if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
+			continue
+		}
+		if !g.complete {
+			return
+		}
+		if g.key.since >= end {
+			if later == -1 {
+				later = i
+			}
+		} else if later != -1 {
+			if g.key.before > end {
+				return
+			}
+			copy(order[later+1:i+1], order[later:i])
+			order[later] = g
+			later++
+		}
+	}
+}
+
 // write stores every response in the order the balance check needs.
 func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, complete map[fetchKey]bool, now func() time.Time, res *Result) error {
 	// A run ties each account's balances to its transaction fetches in the same directory.
@@ -320,34 +366,19 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			}
 		}
 	}
-	// A complete refetch can repair a gap even if its window extends beyond the
-	// original period. A listing starting at or beyond the exclusive end or the
-	// reading itself is later. Keep it and later partial listings after the reading
-	// so a late completion sees the intervening transactions too.
-	type coverage struct {
-		last int
-		end  int64
-	}
-	listings := make(map[metaKey]coverage)
-	for i, g := range order {
-		k := metaKey{g.key.dir, g.key.account}
-		c := listings[k]
-		if c.last == 0 || g.key.before > c.end {
-			c.end = g.key.before
+	// Place corrections before later periods first. Moving a fetch can change
+	// the last listing of its own directory, so place readings only afterwards.
+	for _, r := range others {
+		if r.endpoint == "/balance" {
+			orderRefetches(order, r)
 		}
-		c.last = i + 1
-		listings[k] = c
 	}
 	before := make([][]*response, len(order)+1)
 	for _, r := range others {
 		position := len(order)
 		if r.endpoint == "/balance" {
-			c := listings[metaKey{r.dir, r.account}]
-			end := r.fetchedAt.UnixNano()
-			if c.last != 0 {
-				end = min(end, c.end)
-			}
-			for i := c.last; i < len(order); i++ {
+			last, end := balanceWindow(order, r)
+			for i := last; i < len(order); i++ {
 				g := order[i]
 				if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
 					continue

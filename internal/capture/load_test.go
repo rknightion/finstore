@@ -384,7 +384,7 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 	}{
 		{"later_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 100, 125, false},
 		{"repair_after_empty_period", y25s, `{"transactions":[]}`, 75, 100, true},
-		{"repair_after_nonempty_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 75, 125, true},
+		{"repair_after_nonempty_period", y25s, `{"transactions":[{"id":"tx_later","amount":35,"created":"2025-01-03T10:00:00Z"}]}`, 75, 135, true},
 		{"wider_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"}]}`, 75, 100, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
