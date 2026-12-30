@@ -373,12 +373,19 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			orderRefetches(order, r)
 		}
 	}
-	before := make([][]*response, len(order)+1)
-	for _, r := range others {
+	// A newer reading can have an earlier cutoff after a refetch moves.
+	// Bring older readings forward to that cutoff, never before their own
+	// listings. Delaying the newer check instead could include a later period.
+	positions := make([]int, len(others))
+	next := make(map[string]int)
+	for j, r := range slices.Backward(others) {
 		position := len(order)
 		if r.endpoint == "/balance" {
 			last, end := balanceWindow(order, r)
-			for i := last; i < len(order); i++ {
+			if limit, ok := next[r.account]; ok {
+				position = max(last, limit)
+			}
+			for i := last; i < position; i++ {
 				g := order[i]
 				if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
 					continue
@@ -388,6 +395,19 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 					break
 				}
 			}
+			next[r.account] = position
+		}
+		positions[j] = position
+	}
+	// If an older reading needed a later listing of its own, keep subsequent
+	// readings behind it. Within each slot others is already in fetch order.
+	before := make([][]*response, len(order)+1)
+	previous := make(map[string]int)
+	for j, r := range others {
+		position := positions[j]
+		if r.endpoint == "/balance" {
+			position = max(position, previous[r.account])
+			previous[r.account] = position
 		}
 		before[position] = append(before[position], r)
 	}
