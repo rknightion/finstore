@@ -380,13 +380,17 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 	for _, tc := range []struct {
 		name, since, page string
 		firstAmount, sum  int
+		refetch           bool
 	}{
-		{"later_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 100, 125},
-		{"wider_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"}]}`, 75, 100},
+		{"later_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 100, 125, false},
+		{"repair_after_empty_period", y25s, `{"transactions":[]}`, 75, 100, true},
+		{"repair_after_nonempty_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 75, 125, true},
+		{"wider_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"}]}`, 75, 100, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			st := newStore(t)
+			ctx := context.Background()
+			st, owner := replayStores(t)
 			params := map[string]any{"account_id": account}
 			first := writeDir(t, []entry{
 				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
@@ -397,20 +401,42 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 			later := writeDir(t, []entry{txPage(account, tc.since, y25b, at(5), tc.page)},
 				[]rng{{Account: account, Since: tc.since, Before: y25b, Pages: 1, Complete: true}})
 			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
-			if _, err := loadAll(t, st, proj, later, first); err != nil {
+			dirs := []string{later, first}
+			if tc.refetch {
+				dirs = append(dirs, writeDir(t, []entry{
+					txPage(account, y24s, y24b, at(6), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`),
+				}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}}))
+			}
+			if _, err := loadAll(t, st, proj, dirs...); err != nil {
 				t.Fatal(err)
 			}
 			core, err := store.NewCore(st.DB(), store.SchemaCore)
 			if err != nil {
 				t.Fatal(err)
 			}
-			rec, err := core.GetReconciliation(context.Background(), ledger.AccountID("monzo", account))
-			if err != nil {
+			check := func(stage string) {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, ledger.AccountID("monzo", account))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.LastDiffMinor == nil {
+					t.Errorf("%s: missing difference", stage)
+				} else if *rec.LastDiffMinor != 0 {
+					t.Errorf("%s: want zero difference, got %d", stage, *rec.LastDiffMinor)
+				}
+				if rec.RunningSumMinor != int64(tc.sum) || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(3)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Errorf("%s: want passing closing check and final sum %d, got %+v", stage, tc.sum, rec)
+				}
+			}
+			check("load")
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
 				t.Fatal(err)
 			}
-			if rec.RunningSumMinor != int64(tc.sum) || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(3)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
-				t.Errorf("want passing closing check and final sum %d, got %+v", tc.sum, rec)
-			}
+			check("replay")
 		})
 	}
 }
@@ -882,10 +908,8 @@ const (
 	completeLast
 )
 
-func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
+func replayStores(t *testing.T) (*store.Store, *store.Store) {
 	t.Helper()
-	intervening := laterMode != noLaterCapture
-	sameBatch := laterMode == partialFirst || laterMode == partialLast || laterMode == completeLast
 	ctx := context.Background()
 	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
@@ -898,6 +922,15 @@ func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
+	return st, owner
+}
+
+func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
+	t.Helper()
+	intervening := laterMode != noLaterCapture
+	sameBatch := laterMode == partialFirst || laterMode == partialLast || laterMode == completeLast
+	ctx := context.Background()
+	st, owner := replayStores(t)
 	core, err := store.NewCore(st.DB(), store.SchemaCore)
 	if err != nil {
 		t.Fatal(err)
