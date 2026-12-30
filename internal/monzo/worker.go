@@ -173,9 +173,6 @@ func sleepTimer(ctx context.Context, d time.Duration) error {
 
 func (w *Worker) now() time.Time { return w.opts.Now() }
 
-// Normaliser returns the normaliser for stored Monzo responses.
-func (w *Worker) Normaliser() ledger.SourceNormaliser { return Normaliser{} }
-
 // AuthoriseURL starts a connect attempt and returns the Monzo page to send the owner to.
 func (w *Worker) AuthoriseURL(ctx context.Context) (string, error) {
 	state, err := w.consents.StartAttempt(ctx, w.st.DB())
