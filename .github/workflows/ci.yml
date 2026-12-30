@@ -92,62 +92,12 @@ jobs:
             BUILD_DATE=${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
             BUILDKIT_SANDBOX_HOSTNAME=${{ env.RUN_CACHE_DAY }}
 
-  # The lines a pull request adds carry no identifier, email address, public address or credential
-  # shape. The reusable fails on any event but pull_request. Check run: `privacy-sweep / Privacy sweep`.
-  privacy-sweep:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  # Enforce zizmor findings on pull requests; push to main runs diagnostic SARIF in zizmor.yml.
-  # Caller permissions include security-events: write and actions: read because the reusable
-  # declares them and GitHub validates caller permissions at startup even when skipped on push.
-  # Check run: `zizmor / Run zizmor`.
-  zizmor:
-    if: github.event_name == 'pull_request'
-    permissions:
-      security-events: write
-      contents: read
-      actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-    with:
-      enforce: true
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read # compares dependency changes in the pull request
-      pull-requests: write # posts the dependency review summary
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
   ci-success:
     name: ci-success
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [build-test, docker-build, privacy-sweep, zizmor, dependency-review]
+    needs: [build-test, docker-build]
     steps:
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1
-      # A skipped job reports success, so on a pull request the pull request checks must have
-      # actually run and passed.
-      - name: Fail if a pull request check did not run
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
-          ZIZMOR: ${{ needs.zizmor.result }}
-          DEPENDENCY_REVIEW: ${{ needs.dependency-review.result }}
-        run: |
-          if [[ "$PRIVACY_SWEEP" != "success" ]]; then
-            echo "privacy-sweep: ${PRIVACY_SWEEP}; must pass on a pull request"
-            exit 1
-          fi
-          if [[ "$ZIZMOR" != "success" ]]; then
-            echo "zizmor: ${ZIZMOR}; must pass on a pull request"
-            exit 1
-          fi
-          if [[ "$DEPENDENCY_REVIEW" != "success" ]]; then
-            echo "dependency-review: ${DEPENDENCY_REVIEW}; must pass on a pull request"
-            exit 1
-          fi

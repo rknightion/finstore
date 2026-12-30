@@ -1,5 +1,5 @@
 name: zizmor
-# Diagnostic SARIF upload on main; pull request enforcement runs in ci.yml.
+# Diagnostic SARIF upload on main; pull request enforcement runs in pr-metadata.yml.
 on:
   push:
     branches: [main]
