@@ -5,8 +5,8 @@
 // validates every directory before it writes anything, then writes the responses with their
 // original fetch times in an order that lets the balance check see the complete transaction set:
 // account lists first, then transaction pages grouped into fetches. Balances follow their own
-// listings but precede later partial listings. Each directory has its own run, so balance readings
-// and fetch completion are matched within that directory.
+// listings and complete refetches of their period, but precede later periods and later partial
+// listings. Each directory has its own run, so balance readings and completion match within it.
 //
 // Nothing from an index or a body reaches an error message: errors name the directory, the line
 // and the kind of problem only.
@@ -320,20 +320,39 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			}
 		}
 	}
-	// Complete refetches can repair gaps before the balance check. A later partial
-	// listing cannot: record it after the reading so it neither changes the sum
-	// checked now nor escapes the intervening-transaction guard on late completion.
-	lastListing := make(map[metaKey]int)
+	// A complete refetch can repair a gap even if its window extends beyond the
+	// original period. A listing starting at or beyond the exclusive end or the
+	// reading itself is later. Keep it and later partial listings after the reading
+	// so a late completion sees the intervening transactions too.
+	type coverage struct {
+		last int
+		end  int64
+	}
+	listings := make(map[metaKey]coverage)
 	for i, g := range order {
-		lastListing[metaKey{g.key.dir, g.key.account}] = i + 1
+		k := metaKey{g.key.dir, g.key.account}
+		c := listings[k]
+		if c.last == 0 || g.key.before > c.end {
+			c.end = g.key.before
+		}
+		c.last = i + 1
+		listings[k] = c
 	}
 	before := make([][]*response, len(order)+1)
 	for _, r := range others {
 		position := len(order)
 		if r.endpoint == "/balance" {
-			for i := lastListing[metaKey{r.dir, r.account}]; i < len(order); i++ {
+			c := listings[metaKey{r.dir, r.account}]
+			end := r.fetchedAt.UnixNano()
+			if c.last != 0 {
+				end = min(end, c.end)
+			}
+			for i := c.last; i < len(order); i++ {
 				g := order[i]
-				if !g.complete && g.key.account == r.account && g.pages[0].fetchedAt.After(r.fetchedAt) {
+				if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
+					continue
+				}
+				if !g.complete || g.key.since >= end {
 					position = i
 					break
 				}
