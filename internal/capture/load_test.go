@@ -441,6 +441,81 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 	}
 }
 
+func TestLoadKeepsChecksChronologicalAcrossReorderedCaptures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                          string
+		original, next, repair, later int
+	}{
+		{"empty", 0, 0, 0, 0},
+		{"nonempty", 75, 35, 100, 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st, owner := replayStores(t)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			dir := func(minute int, since, before string, amount, balance int) string {
+				t.Helper()
+				var entries []entry
+				if minute == 2 {
+					entries = append(entries, meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`))
+				}
+				page := `{"transactions":[]}`
+				if amount != 0 {
+					page = fmt.Sprintf(`{"transactions":[{"id":"tx_%s","amount":%d,"created":"%s-01-02T10:00:00Z"}]}`, since[:4], amount, since[:4])
+				}
+				entries = append(entries, txPage(account, since, before, at(minute), page))
+				if minute != 11 {
+					for _, when := range []int{minute - 1, minute + 1} {
+						entries = append(entries, meta("/balance", params, 200, at(when), fmt.Sprintf(`{"balance":%d}`, balance)))
+					}
+				}
+				return writeDir(t, entries, []rng{{Account: account, Since: since, Before: before, Pages: 1, Complete: true}})
+			}
+			// The third capture corrects the first. The fourth has no readings,
+			// so the third's closing check must survive the second and exclude the fourth.
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			if _, err := loadAll(t, st, proj,
+				dir(2, y24s, y24b, tc.original, tc.repair),
+				dir(5, y25s, y25b, tc.next, tc.original+tc.next),
+				dir(8, y24s, y24b, tc.repair, tc.repair+tc.next),
+				dir(11, y25s, y25b, tc.later, 0)); err != nil {
+				t.Fatal(err)
+			}
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(stage string) {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, ledger.AccountID("monzo", account))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(9)) {
+					t.Errorf("%s: last check at %v, want %v", stage, rec.LastCheckAt, at(9))
+				}
+				if rec.LastDiffMinor == nil || *rec.LastDiffMinor != 0 || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Errorf("%s: want passing third check with zero difference", stage)
+				}
+				if rec.RunningSumMinor != int64(tc.repair+tc.later) {
+					t.Errorf("%s: final sum %d, want %d", stage, rec.RunningSumMinor, tc.repair+tc.later)
+				}
+			}
+			check("load")
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check("replay")
+		})
+	}
+}
+
 func mustTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	v, err := time.Parse(time.RFC3339, s)
