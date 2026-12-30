@@ -198,7 +198,7 @@ func TestNoRecordedMetricAttributeCollidesWithPrometheusLabels(t *testing.T) {
 	m.LastRun(ctx, "monzo", "sync", true, now)
 	m.LastRateLimited(ctx, "monzo", now)
 	m.MandatesLastRead(ctx, "truelayer:ob-lloyds", now)
-	m.ConsentHistory(ctx, "monzo", true)
+	m.ReplaceConsentHistory(map[string]bool{"monzo": true})
 	m.ConnectsUnanswered(ctx, "monzo", 1)
 	m.MandatesUnresolved(ctx, "monzo", 1)
 	m.OptionalRead(ctx, "truelayer:ob-lloyds", "/data/v1/info", "ok")
