@@ -222,15 +222,6 @@ type historySnapshot struct {
 	vals map[string]int64
 }
 
-func (h *historySnapshot) set(source string, v int64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.vals == nil {
-		h.vals = map[string]int64{}
-	}
-	h.vals[source] = v
-}
-
 func (h *historySnapshot) replace(vals map[string]int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -265,21 +256,8 @@ func (m *Metrics) observeConsentHistory() error {
 	return nil
 }
 
-// ConsentHistory sets whether a source's current consent has its history: 1 when a connect or
-// backfill run, or a capture run that stored at least one response, ended ok since the approval, 0
-// when none has. It leaves every other source as it was; the status job uses ReplaceConsentHistory,
-// which also drops the sources that are no longer in the query.
-func (m *Metrics) ConsentHistory(_ context.Context, source string, ok bool) {
-	var v int64
-	if ok {
-		v = 1
-	}
-	m.history.set(source, v)
-}
-
-// ReplaceConsentHistory makes sources (source name to whether its current consent has its history,
-// see ConsentHistory) the whole set the gauge reports: a source that is not in it, because its
-// consent is no longer active or current, has no series from the next collection on.
+// ReplaceConsentHistory reports whether each source's current consent has its history.
+// Sources left out of the snapshot have no series from the next collection on.
 func (m *Metrics) ReplaceConsentHistory(sources map[string]bool) {
 	vals := make(map[string]int64, len(sources))
 	for source, ok := range sources {

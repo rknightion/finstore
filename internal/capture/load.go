@@ -5,8 +5,8 @@
 // validates every directory before it writes anything, then writes the responses with their
 // original fetch times in an order that lets the balance check see the complete transaction set:
 // account lists first, then transaction pages grouped into fetches. Balances follow their own
-// listings but precede later partial listings. Each directory has its own run, so balance readings
-// and fetch completion are matched within that directory.
+// listings and complete refetches of their period, but precede later periods and later partial
+// listings. Each directory has its own run, so balance readings and completion match within it.
 //
 // Nothing from an index or a body reaches an error message: errors name the directory, the line
 // and the kind of problem only.
@@ -188,6 +188,52 @@ func endBatch(span trace.Span, count int, err error) {
 	span.End()
 }
 
+// balanceWindow returns the position after the reading's own listings and the
+// exclusive end of their combined period, capped at the reading itself.
+func balanceWindow(order []*fetchGroup, r *response) (last int, end int64) {
+	for i, g := range order {
+		if g.key.dir == r.dir && g.key.account == r.account {
+			if last == 0 || g.key.before > end {
+				end = g.key.before
+			}
+			last = i + 1
+		}
+	}
+	if last == 0 || end > r.fetchedAt.UnixNano() {
+		end = r.fetchedAt.UnixNano()
+	}
+	return last, end
+}
+
+// orderRefetches brings complete repairs of the earlier period ahead of wholly
+// later listings. Keep fetches intact and in fetch order within each period.
+// Never move a repair across a partial listing or an overlapping window.
+func orderRefetches(order []*fetchGroup, r *response) {
+	last, end := balanceWindow(order, r)
+	later := -1
+	for i := last; i < len(order); i++ {
+		g := order[i]
+		if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
+			continue
+		}
+		if !g.complete {
+			return
+		}
+		if g.key.since >= end {
+			if later == -1 {
+				later = i
+			}
+		} else if later != -1 {
+			if g.key.before > end {
+				return
+			}
+			copy(order[later+1:i+1], order[later:i])
+			order[later] = g
+			later++
+		}
+	}
+}
+
 // write stores every response in the order the balance check needs.
 func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, complete map[fetchKey]bool, now func() time.Time, res *Result) error {
 	// A run ties each account's balances to its transaction fetches in the same directory.
@@ -320,24 +366,48 @@ func write(ctx context.Context, q store.DBTX, tr trace.Tracer, all []*response, 
 			}
 		}
 	}
-	// Complete refetches can repair gaps before the balance check. A later partial
-	// listing cannot: record it after the reading so it neither changes the sum
-	// checked now nor escapes the intervening-transaction guard on late completion.
-	lastListing := make(map[metaKey]int)
-	for i, g := range order {
-		lastListing[metaKey{g.key.dir, g.key.account}] = i + 1
-	}
-	before := make([][]*response, len(order)+1)
+	// Place corrections before later periods first. Moving a fetch can change
+	// the last listing of its own directory, so place readings only afterwards.
 	for _, r := range others {
+		if r.endpoint == "/balance" {
+			orderRefetches(order, r)
+		}
+	}
+	// A newer reading can have an earlier cutoff after a refetch moves.
+	// Bring older readings forward to that cutoff, never before their own
+	// listings. Delaying the newer check instead could include a later period.
+	positions := make([]int, len(others))
+	next := make(map[string]int)
+	for j, r := range slices.Backward(others) {
 		position := len(order)
 		if r.endpoint == "/balance" {
-			for i := lastListing[metaKey{r.dir, r.account}]; i < len(order); i++ {
+			last, end := balanceWindow(order, r)
+			if limit, ok := next[r.account]; ok {
+				position = max(last, limit)
+			}
+			for i := last; i < position; i++ {
 				g := order[i]
-				if !g.complete && g.key.account == r.account && g.pages[0].fetchedAt.After(r.fetchedAt) {
+				if g.key.account != r.account || !g.pages[0].fetchedAt.After(r.fetchedAt) {
+					continue
+				}
+				if !g.complete || g.key.since >= end {
 					position = i
 					break
 				}
 			}
+			next[r.account] = position
+		}
+		positions[j] = position
+	}
+	// If an older reading needed a later listing of its own, keep subsequent
+	// readings behind it. Within each slot others is already in fetch order.
+	before := make([][]*response, len(order)+1)
+	previous := make(map[string]int)
+	for j, r := range others {
+		position := positions[j]
+		if r.endpoint == "/balance" {
+			position = max(position, previous[r.account])
+			previous[r.account] = position
 		}
 		before[position] = append(before[position], r)
 	}

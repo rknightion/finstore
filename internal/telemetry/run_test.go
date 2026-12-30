@@ -268,7 +268,7 @@ func TestStateGaugeRecorders(t *testing.T) {
 	at := time.Unix(1900000000, 0)
 	m.LastRun(ctx, "monzo", "hourly", false, at)
 	m.LastRateLimited(ctx, "monzo", at)
-	m.ConsentHistory(ctx, "monzo", true)
+	m.ReplaceConsentHistory(map[string]bool{"monzo": true})
 	m.ConnectsUnanswered(ctx, "monzo", 2)
 	got := collectFrom(t, reader)
 	src := map[string]string{"source": "monzo"}

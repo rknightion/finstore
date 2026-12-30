@@ -205,11 +205,6 @@ func (w *Worker) now() time.Time { return w.opts.Now() }
 // Source is the worker's source name, truelayer:<connection>.
 func (w *Worker) Source() string { return w.source }
 
-// Normaliser returns the normaliser for this connection's stored responses.
-func (w *Worker) Normaliser() ledger.SourceNormaliser {
-	return Normaliser{Connection: w.opts.Connection}
-}
-
 // AuthoriseURL starts a connect attempt and returns the TrueLayer auth link for this bank.
 func (w *Worker) AuthoriseURL(ctx context.Context) (string, error) {
 	state, err := w.consents.StartAttempt(ctx, w.st.DB())

@@ -374,6 +374,148 @@ func TestLoadChecksBalancesOnlyForTheirOwnCompletedCapture(t *testing.T) {
 	}
 }
 
+func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
+	t.Parallel()
+	const account = "acc_made_up"
+	for _, tc := range []struct {
+		name, since, page string
+		firstAmount, sum  int
+		refetch           bool
+	}{
+		{"later_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 100, 125, false},
+		{"repair_after_empty_period", y25s, `{"transactions":[]}`, 75, 100, true},
+		{"repair_after_nonempty_period", y25s, `{"transactions":[{"id":"tx_later","amount":35,"created":"2025-01-03T10:00:00Z"}]}`, 75, 135, true},
+		{"wider_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"}]}`, 75, 100, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st, owner := replayStores(t)
+			params := map[string]any{"account_id": account}
+			first := writeDir(t, []entry{
+				meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`),
+				meta("/balance", params, 200, at(1), `{"balance":100}`),
+				txPage(account, y24s, y24b, at(2), fmt.Sprintf(`{"transactions":[{"id":"tx_first","amount":%d,"created":"2024-01-02T10:00:00Z"}]}`, tc.firstAmount)),
+				meta("/balance", params, 200, at(3), `{"balance":100}`),
+			}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}})
+			later := writeDir(t, []entry{txPage(account, tc.since, y25b, at(5), tc.page)},
+				[]rng{{Account: account, Since: tc.since, Before: y25b, Pages: 1, Complete: true}})
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			dirs := []string{later, first}
+			if tc.refetch {
+				dirs = append(dirs, writeDir(t, []entry{
+					txPage(account, y24s, y24b, at(6), `{"transactions":[{"id":"tx_first","amount":100,"created":"2024-01-02T10:00:00Z"}]}`),
+				}, []rng{{Account: account, Since: y24s, Before: y24b, Pages: 1, Complete: true}}))
+			}
+			if _, err := loadAll(t, st, proj, dirs...); err != nil {
+				t.Fatal(err)
+			}
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(stage string) {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, ledger.AccountID("monzo", account))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.LastDiffMinor == nil {
+					t.Errorf("%s: missing difference", stage)
+				} else if *rec.LastDiffMinor != 0 {
+					t.Errorf("%s: want zero difference, got %d", stage, *rec.LastDiffMinor)
+				}
+				if rec.RunningSumMinor != int64(tc.sum) || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(3)) || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Errorf("%s: want passing closing check and final sum %d, got %+v", stage, tc.sum, rec)
+				}
+			}
+			check("load")
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check("replay")
+		})
+	}
+}
+
+func TestLoadKeepsChecksChronologicalAcrossReorderedCaptures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                          string
+		original, next, repair, later int
+	}{
+		{"empty", 0, 0, 0, 0},
+		{"nonempty", 75, 35, 100, 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st, owner := replayStores(t)
+			const account = "acc_made_up"
+			params := map[string]any{"account_id": account}
+			dir := func(minute int, since, before string, amount, balance int) string {
+				t.Helper()
+				var entries []entry
+				if minute == 2 {
+					entries = append(entries, meta("/accounts", nil, 200, at(0), `{"accounts":[{"id":"acc_made_up","type":"uk_retail"}]}`))
+				}
+				page := `{"transactions":[]}`
+				if amount != 0 {
+					page = fmt.Sprintf(`{"transactions":[{"id":"tx_%s","amount":%d,"created":"%s-01-02T10:00:00Z"}]}`, since[:4], amount, since[:4])
+				}
+				entries = append(entries, txPage(account, since, before, at(minute), page))
+				if minute != 11 {
+					for _, when := range []int{minute - 1, minute + 1} {
+						entries = append(entries, meta("/balance", params, 200, at(when), fmt.Sprintf(`{"balance":%d}`, balance)))
+					}
+				}
+				return writeDir(t, entries, []rng{{Account: account, Since: since, Before: before, Pages: 1, Complete: true}})
+			}
+			// The third capture corrects the first. The fourth has no readings,
+			// so the third's closing check must survive the second and exclude the fourth.
+			proj := ledger.New(map[string]ledger.SourceNormaliser{"monzo": monzo.Normaliser{}}, nil, time.UTC, nil, nil)
+			if _, err := loadAll(t, st, proj,
+				dir(2, y24s, y24b, tc.original, tc.repair),
+				dir(5, y25s, y25b, tc.next, tc.original+tc.next),
+				dir(8, y24s, y24b, tc.repair, tc.repair+tc.next),
+				dir(11, y25s, y25b, tc.later, 0)); err != nil {
+				t.Fatal(err)
+			}
+			core, err := store.NewCore(st.DB(), store.SchemaCore)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(stage string) {
+				t.Helper()
+				rec, err := core.GetReconciliation(ctx, ledger.AccountID("monzo", account))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(9)) {
+					t.Errorf("%s: last check at %v, want %v", stage, rec.LastCheckAt, at(9))
+				}
+				if rec.LastDiffMinor == nil || *rec.LastDiffMinor != 0 || rec.LastCheckOK == nil || !*rec.LastCheckOK {
+					t.Errorf("%s: want passing third check with zero difference", stage)
+				}
+				if rec.RunningSumMinor != int64(tc.repair+tc.later) {
+					t.Errorf("%s: final sum %d, want %d", stage, rec.RunningSumMinor, tc.repair+tc.later)
+				}
+			}
+			check("load")
+			if err := owner.HoldWriterLock(ctx, store.HolderRenormalise, func(ctx context.Context, conn *pgx.Conn) error {
+				_, err := proj.Renormalise(ctx, conn, false)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check("replay")
+		})
+	}
+}
+
 func mustTime(t *testing.T, s string) time.Time {
 	t.Helper()
 	v, err := time.Parse(time.RFC3339, s)
@@ -826,6 +968,11 @@ func TestLoadSeparatesLaterPartialCaptureInBatch(t *testing.T) {
 	t.Run("partial_last", func(t *testing.T) { checkHeldBalanceAfterCompletion(t, partialLast) })
 }
 
+func TestLoadSeparatesLaterCompleteCaptureInBatch(t *testing.T) {
+	t.Parallel()
+	checkHeldBalanceAfterCompletion(t, completeLast)
+}
+
 type laterCapture int
 
 const (
@@ -833,12 +980,11 @@ const (
 	separateLoad
 	partialFirst
 	partialLast
+	completeLast
 )
 
-func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
+func replayStores(t *testing.T) (*store.Store, *store.Store) {
 	t.Helper()
-	intervening := laterMode != noLaterCapture
-	sameBatch := laterMode == partialFirst || laterMode == partialLast
 	ctx := context.Background()
 	super := testpg.Migrated(t, ledger.NormaliserRev)
 	st, err := store.Open(ctx, testpg.UserURL(t, super, store.RoleApp))
@@ -851,6 +997,15 @@ func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
+	return st, owner
+}
+
+func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
+	t.Helper()
+	intervening := laterMode != noLaterCapture
+	sameBatch := laterMode == partialFirst || laterMode == partialLast || laterMode == completeLast
+	ctx := context.Background()
+	st, owner := replayStores(t)
 	core, err := store.NewCore(st.DB(), store.SchemaCore)
 	if err != nil {
 		t.Fatal(err)
@@ -899,10 +1054,14 @@ func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 		}
 	}
 	var later string
+	var laterRanges []rng
+	if laterMode == completeLast {
+		laterRanges = []rng{{Account: account, Since: y25b, Before: "2027-01-01T00:00:00Z", Pages: 1, Complete: true}}
+	}
 	if intervening {
 		later = writeDir(t, []entry{
 			txPage(account, y25b, "2027-01-01T00:00:00Z", at(6), `{"transactions":[{"id":"tx_later","amount":50,"created":"2026-01-02T10:00:00Z","settled":"2026-01-02T10:00:00Z"}]}`),
-		}, nil)
+		}, laterRanges)
 	}
 	dirs := []string{dir}
 	wantLoaded := len(entries)
@@ -914,7 +1073,7 @@ func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 		wantSum = 150
 		wantLoaded++
 	}
-	if res, err := loadAll(t, st, proj, dirs...); err != nil || res.ResponsesLoaded != wantLoaded || res.FetchesCompleted != 0 {
+	if res, err := loadAll(t, st, proj, dirs...); err != nil || res.ResponsesLoaded != wantLoaded || res.FetchesCompleted != len(laterRanges) {
 		t.Fatalf("first load: %+v, %v", res, err)
 	}
 	assertCheck("first load", false)
@@ -938,7 +1097,7 @@ func checkHeldBalanceAfterCompletion(t *testing.T, laterMode laterCapture) {
 	if res := load(); res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
 		t.Fatalf("repeated load: %+v, want no new raw rows", res)
 	}
-	if got := count(t, st.DB()); got.fetches != original.fetches || got.responses != original.responses || got.completions != 2 {
+	if got := count(t, st.DB()); got.fetches != original.fetches || got.responses != original.responses || got.completions != len(laterRanges)+2 {
 		t.Fatalf("after the repeated load: %+v, want only two completions added to %+v", got, original)
 	}
 
