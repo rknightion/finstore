@@ -385,6 +385,7 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 		{"later_period", y25s, `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 100, 125, false},
 		{"repair_after_empty_period", y25s, `{"transactions":[]}`, 75, 100, true},
 		{"repair_after_nonempty_period", y25s, `{"transactions":[{"id":"tx_later","amount":35,"created":"2025-01-03T10:00:00Z"}]}`, 75, 135, true},
+		{"mixed_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"},{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`, 75, 125, false},
 		{"wider_refetch_repairs_gap", "2024-01-02T00:00:00Z", `{"transactions":[{"id":"tx_first","amount":80,"created":"2024-01-02T10:00:00Z"},{"id":"tx_missing","amount":20,"created":"2024-01-03T10:00:00Z"}]}`, 75, 100, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -437,6 +438,32 @@ func TestLoadOrdersCompleteCapturesAroundBalance(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("replay")
+			if tc.name != "mixed_refetch_repairs_gap" {
+				return
+			}
+			if res, err := loadAll(t, st, proj, first, later); err != nil || res.ResponsesLoaded != 0 || res.FetchesCompleted != 0 {
+				t.Fatalf("duplicate load: %+v, %v", res, err)
+			}
+			check("reload")
+			next := writeDir(t, []entry{
+				meta("/balance", params, 200, at(6), `{"balance":125}`),
+				txPage(account, y25s, y25b, at(7), `{"transactions":[{"id":"tx_later","amount":25,"created":"2025-01-03T10:00:00Z"}]}`),
+				meta("/balance", params, 200, at(8), `{"balance":125}`),
+			}, []rng{{Account: account, Since: y25s, Before: y25b, Pages: 1, Complete: true}})
+			if _, err := loadAll(t, st, proj, next); err != nil {
+				t.Fatal(err)
+			}
+			id := ledger.AccountID("monzo", account)
+			rec, err := core.GetReconciliation(ctx, id)
+			if err != nil || rec.LastCheckAt == nil || !rec.LastCheckAt.Equal(at(8)) || rec.LastCheckOK == nil || !*rec.LastCheckOK || rec.RunningSumMinor != 125 {
+				t.Fatalf("subsequent period: %+v, %v", rec, err)
+			}
+			for key, want := range map[string]int{"tx_first": 2, "tx_missing": 1, "tx_later": 1} {
+				txn, err := core.GetTransaction(ctx, ledger.TransactionID(id, "monzo", key))
+				if err != nil || txn.VersionCount != want {
+					t.Errorf("%s: versions = %d, want %d: %v", key, txn.VersionCount, want, err)
+				}
+			}
 		})
 	}
 }
