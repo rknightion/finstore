@@ -1336,6 +1336,35 @@ func (c Core) ListReconciliations(ctx context.Context) ([]Reconciliation, error)
 	return out, nil
 }
 
+// LaterCaptureAmount returns the part of the running sum first seen in a later
+// complete capture spanning the reading's cutoff. Match the loader's exclusive
+// window end, capped at the reading. Only projected periods count, so replay
+// cannot see a completion ahead of the current raw row.
+func (c Core) LaterCaptureAmount(ctx context.Context, accountID uuid.UUID, runID int64, at time.Time) (int64, error) {
+	var amount int64
+	err := c.q.QueryRow(ctx, c.sql(`WITH cutoff AS (
+		SELECT least(max(p.period_end), $3) AS until_at
+		FROM core.fetch_period p JOIN raw.fetch f ON f.id = p.fetch_id
+		WHERE p.account_id = $1 AND f.run_id = $2
+		HAVING count(*) > 0
+	)
+	SELECT coalesce(sum(t.amount_minor), 0) FROM core.transaction t
+	JOIN core.transaction_version v ON v.transaction_id = t.id AND v.version_no = 1
+	JOIN raw.api_response r ON r.seq = v.raw_seq
+	JOIN raw.fetch f ON f.id = r.fetch_id
+	JOIN core.fetch_period p ON p.fetch_id = f.id AND p.account_id = t.account_id
+	CROSS JOIN cutoff
+	WHERE t.account_id = $1 AND t.disappeared_at IS NULL AND t.status <> 'declined'
+	  AND t.created_at >= cutoff.until_at AND t.first_seen_at > $3
+	  AND f.kind = $4 AND f.run_id <> $2 AND f.started_at > $3
+	  AND p.period_start < cutoff.until_at AND p.period_end > cutoff.until_at`),
+		accountID, runID, at, FetchKindCapture).Scan(&amount)
+	if err != nil {
+		return 0, fmt.Errorf("store: sum later capture transactions: %w", err)
+	}
+	return amount, nil
+}
+
 // AmountsArrivedAfter returns the amounts of the account's transactions that have not disappeared
 // and are not declined, dated on or before onOrBefore, whose first version came from a raw row
 // after seq, ordered by id.

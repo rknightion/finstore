@@ -558,7 +558,17 @@ func (a *applier) absoluteCheck(ctx context.Context, n SourceNormaliser, fetch s
 		}
 	}
 	at := r.FetchedAt
-	diff := b.BalanceMinor - rec.RunningSumMinor
+	sum := rec.RunningSumMinor
+	if fetch.Kind == store.FetchKindCaptureMeta {
+		// An overlapping refetch can repair this period and list later
+		// transactions on the same page. Exclude those only for this check.
+		later, err := a.core.LaterCaptureAmount(ctx, acc.ID, fetch.RunID, at)
+		if err != nil {
+			return err
+		}
+		sum -= later
+	}
+	diff := b.BalanceMinor - sum
 	rec.LastCheckAt = &at
 	rec.LastDiffMinor = &diff
 	evaluate(&rec)
